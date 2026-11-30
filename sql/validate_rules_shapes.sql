@@ -139,67 +139,62 @@ CREATE OR REPLACE MACRO gtfs_vr_shapes_angle(p_ax, p_ay, p_az, p_bx, p_by, p_bz)
         p_ax * p_bx + p_ay * p_by + p_az * p_bz)
 );
 
--- ShapePoints.fromGtfsShape: idx is the 0-based point index, ud the user distance (running maximum of
--- shape_dist_traveled, from 0), geo the geo distance (sum of the S2LatLng distances between consecutive points), and
--- (x, y, z) the S2Point.
+-- ShapePoints.fromGtfsShape: idx is the 0-based point index (gtfs_vr_shapes_points().pt_index - 1), ud the user
+-- distance (running maximum of shape_dist_traveled, from 0), geo the geo distance (sum of the S2LatLng distances
+-- between consecutive points), (x, y, z) the S2Point and (b_x, b_y, b_z) the next point's (NULL for the last one).
+-- Two window sorts: the point order, then the running sums.
 CREATE OR REPLACE MACRO gtfs_vr_shapes_match_points() AS TABLE
-WITH p AS (
-  SELECT shape_id, pt_index - 1 AS idx, lat, lon, dist,
-         lag(lat) OVER w AS prev_lat, lag(lon) OVER w AS prev_lon, count(*) OVER (PARTITION BY shape_id) AS n_pts
-  FROM gtfs_vr_shapes_points()
-  WINDOW w AS (PARTITION BY shape_id ORDER BY pt_index)
+WITH p0 AS (
+  SELECT shape_id, shape_pt_sequence, csv_row_number, coalesce(shape_pt_lat, 0) AS lat,
+         coalesce(shape_pt_lon, 0) AS lon, coalesce(shape_dist_traveled, 0) AS dist
+  FROM gtfs_v_shapes
+), p1 AS (
+  SELECT *, cos(lon * 0.017453292519943295) * cos(lat * 0.017453292519943295) AS x,
+         sin(lon * 0.017453292519943295) * cos(lat * 0.017453292519943295) AS y, sin(lat * 0.017453292519943295) AS z
+  FROM p0
+), p AS (
+  SELECT shape_id, row_number() OVER w - 1 AS idx, lat, lon, dist, x, y, z,
+         lag(lat) OVER w AS prev_lat, lag(lon) OVER w AS prev_lon,
+         lead(x) OVER w AS b_x, lead(y) OVER w AS b_y, lead(z) OVER w AS b_z
+  FROM p1
+  WINDOW w AS (PARTITION BY shape_id ORDER BY shape_pt_sequence, csv_row_number)
 ), q AS (
-  SELECT *, lat * 0.017453292519943295 AS phi, lon * 0.017453292519943295 AS theta,
-         CASE WHEN prev_lat IS NULL THEN 0.0
-              ELSE greatest(0.0, gtfs_validation_distance_m(prev_lat, prev_lon, lat, lon)) END AS step
+  SELECT *, CASE WHEN prev_lat IS NULL THEN 0.0
+                 ELSE greatest(0.0, gtfs_validation_distance_m(prev_lat, prev_lon, lat, lon)) END AS step
   FROM p
 )
-SELECT shape_id, idx, n_pts, greatest(0.0, max(dist) OVER w) AS ud, sum(step) OVER w AS geo,
-       cos(theta) * cos(phi) AS x, sin(theta) * cos(phi) AS y, sin(phi) AS z
+SELECT shape_id, idx, greatest(0.0, max(dist) OVER w) AS ud, sum(step) OVER w AS geo, x, y, z, b_x, b_y, b_z
 FROM q
 WINDOW w AS (PARTITION BY shape_id ORDER BY idx ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW);
 
--- The segments (i, i + 1) of each shape with the edge normal S2.robustCrossProd(a, b) = (b + a) x (b - a) that
--- S2EdgeUtil.getClosestPoint(x, a, b) projects on, and next_len, the length in meters of the next segment (NULL for the
--- last one).
-CREATE OR REPLACE MACRO gtfs_vr_shapes_match_segments() AS TABLE
-WITH s AS (
-  SELECT shape_id, idx AS i, geo, x AS a_x, y AS a_y, z AS a_z,
-         lead(x) OVER w AS b_x, lead(y) OVER w AS b_y, lead(z) OVER w AS b_z,
-         lead(x, 2) OVER w AS c_x, lead(y, 2) OVER w AS c_y, lead(z, 2) OVER w AS c_z
-  FROM gtfs_vr_shapes_match_points()
-  WINDOW w AS (PARTITION BY shape_id ORDER BY idx)
-), u AS (
-  SELECT *, b_x + a_x AS u_x, b_y + a_y AS u_y, b_z + a_z AS u_z, b_x - a_x AS v_x, b_y - a_y AS v_y, b_z - a_z AS v_z
-  FROM s WHERE b_x IS NOT NULL
-), n AS (
-  SELECT shape_id, i, geo, a_x, a_y, a_z, b_x, b_y, b_z,
-         u_y * v_z - u_z * v_y AS n_x, u_z * v_x - u_x * v_z AS n_y, u_x * v_y - u_y * v_x AS n_z,
-         CASE WHEN c_x IS NOT NULL THEN gtfs_vr_shapes_angle(b_x, b_y, b_z, c_x, c_y, c_z) * 6371010.0 END AS next_len
-  FROM u
-)
-SELECT *, n_x * n_x + n_y * n_y + n_z * n_z AS n2 FROM n;
+-- The side, on the unit sphere, of the cubic cells that gtfs_vr_shapes_stop_matching uses to find the segments of a
+-- shape near a stop: 500 m.
+CREATE OR REPLACE MACRO gtfs_vr_shapes_cell() AS (500.0 / 6371010.0);
 
 -- One assignment step of StopToShapeMatcher.findBestMatches for list_reduce. Each element is
 -- {k, cands, assigns, fail, fm, pm}: the stop's index and potential matches. The accumulator carries the best
 -- feasible assignment ending at each match of the previous stop (constructBestIncrementalAssignments), each as
--- {score, maxg, path}, path being the matches chosen so far. When no match of stop k is feasible, fail = k, fm is the
--- stop's closest match and pm the previous stop's match in the best-scoring assignment (constructOutOfOrderError),
--- and the accumulator is carried unchanged.
+-- {score, maxg, last, far}: last is the match chosen for the previous stop and far the matches chosen so far that are
+-- more than 100 m from their stop, with the stop's index (all isValidStopsToShapeMatchFromUserDistance reads of the
+-- path; copying the whole path at every step made the step quadratic in the stops of a trip). When no match of stop k
+-- is feasible, fail = k, fm is the stop's closest match and pm the previous stop's match in the best-scoring
+-- assignment (constructOutOfOrderError), and the accumulator is carried unchanged.
 CREATE OR REPLACE MACRO gtfs_vr_shapes_assign_step(acc, el) AS (
   CASE WHEN acc.fail IS NOT NULL THEN acc ELSE list_transform(
     [list_filter(list_transform(el.cands, lambda cc: list_transform(
         [list_filter(acc.assigns, lambda pp: NOT (pp.maxg > cc.g))],
         lambda ff: CASE WHEN len(ff) = 0 THEN NULL ELSE list_transform(
           [list_filter(ff, lambda p2: p2.score = list_min(list_transform(ff, lambda q2: q2.score)))[1]],
-          lambda bb: {'score': bb.score + cc.d, 'maxg': cc.g, 'path': list_append(bb.path, cc)})[1] END)[1]),
+          lambda bb: {'score': bb.score + cc.d, 'maxg': cc.g, 'last': cc,
+                      'far': CASE WHEN cc.d > 100.0 THEN list_append(bb.far, {'k': el.k, 'm': cc}) ELSE bb.far END})[1]
+        END)[1]),
       lambda xx: xx IS NOT NULL)],
     lambda nx: CASE WHEN len(nx) > 0
-      THEN {'k': el.k, 'cands': el.cands, 'assigns': nx, 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)}
-      ELSE {'k': el.k, 'cands': el.cands, 'assigns': acc.assigns, 'fail': el.k,
+      THEN {'k': el.k, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[], 'assigns': nx, 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)}
+      ELSE {'k': el.k, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[], 'assigns': acc.assigns, 'fail': el.k,
             'fm': list_filter(el.cands, lambda c3: c3.d = list_min(list_transform(el.cands, lambda q3: q3.d)))[1],
             'pm': list_filter(acc.assigns,
-                    lambda p4: p4.score = list_min(list_transform(acc.assigns, lambda q4: q4.score)))[1].path[-1]}
+                    lambda p4: p4.score = list_min(list_transform(acc.assigns, lambda q4: q4.score)))[1].last}
       END)[1]
   END
 );
@@ -211,7 +206,7 @@ CREATE OR REPLACE MACRO gtfs_vr_shapes_stop_matching() AS TABLE
 WITH pts AS MATERIALIZED (
   SELECT * FROM gtfs_vr_shapes_match_points()
 ), shapes AS (
-  SELECT shape_id, max(n_pts) AS n_pts, arg_max(ud, idx) AS last_ud FROM pts GROUP BY shape_id
+  SELECT shape_id, count(*) AS n_pts, arg_max(ud, idx) AS last_ud FROM pts GROUP BY shape_id
 ), stop_first AS (
   SELECT DISTINCT ON (stop_id) stop_id, coalesce(stop_name, '') AS stop_name, stop_lat, stop_lon, parent_station
   FROM gtfs_v_stops WHERE stop_id IS NOT NULL ORDER BY stop_id, csv_row_number
@@ -273,10 +268,89 @@ WITH pts AS MATERIALIZED (
          sin(s_lon * 0.017453292519943295) * cos(s_lat * 0.017453292519943295) AS s_y,
          sin(s_lat * 0.017453292519943295) AS s_z
   FROM (SELECT DISTINCT shape_id, s_lat, s_lon, maxd FROM job_stops)
+), seg_ab AS (
+  -- The segments (i, i + 1) of the matched shapes.
+  SELECT shape_id, idx AS i, geo, x AS a_x, y AS a_y, z AS a_z, b_x, b_y, b_z
+  FROM pts WHERE shape_id IN (SELECT DISTINCT shape_id FROM pairs)
+), seg_u AS (
+  SELECT *, b_x + a_x AS u_x, b_y + a_y AS u_y, b_z + a_z AS u_z, b_x - a_x AS v_x, b_y - a_y AS v_y, b_z - a_z AS v_z
+  FROM seg_ab WHERE b_x IS NOT NULL
+), seg_n AS (
+  -- The edge normal S2.robustCrossProd(a, b) = (b + a) x (b - a) that S2EdgeUtil.getClosestPoint(x, a, b) projects on,
+  -- and the chord |b - a|.
+  SELECT shape_id, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, v_x, v_y, v_z,
+         u_y * v_z - u_z * v_y AS n_x, u_z * v_x - u_x * v_z AS n_y, u_x * v_y - u_y * v_x AS n_z,
+         sqrt(v_x * v_x + v_y * v_y + v_z * v_z) AS chord
+  FROM seg_u
+), segs AS MATERIALIZED (
+  -- (m_x, m_y, m_z) and rho: a ball holding the arc, the chord's midpoint and half the chord plus the arc's distance
+  -- from its chord, 1 - cos(angle / 2) <= chord^2 / 4 (plus 1e-9 for rounding).
+  SELECT shape_id, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, v_x, v_y, v_z, n_x, n_y, n_z, chord,
+         n_x * n_x + n_y * n_y + n_z * n_z AS n2, (a_x + b_x) / 2.0 AS m_x, (a_y + b_y) / 2.0 AS m_y,
+         (a_z + b_z) / 2.0 AS m_z, chord / 2.0 + chord * chord / 4.0 + 1e-9 AS rho
+  FROM seg_n
+), pair_cells AS (
+  -- Every point within maxd of the stop is within maxd / R of it on each axis (a chord is shorter than its arc): the
+  -- cells of that cube, with 1 m of slack.
+  SELECT pair_id, shape_id, maxd, s_x, s_y, s_z, cx, cy, unnest(range(zlo, zhi + 1)) AS cz
+  FROM (SELECT *, unnest(range(ylo, yhi + 1)) AS cy
+        FROM (SELECT *, unnest(range(xlo, xhi + 1)) AS cx
+              FROM (SELECT pair_id, shape_id, maxd, s_x, s_y, s_z,
+                           floor((s_x - (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS xlo,
+                           floor((s_x + (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS xhi,
+                           floor((s_y - (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS ylo,
+                           floor((s_y + (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS yhi,
+                           floor((s_z - (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS zlo,
+                           floor((s_z + (maxd + 1.0) / 6371010.0) / gtfs_vr_shapes_cell())::BIGINT AS zhi
+                    FROM pairs)))
+), seg_pieces AS (
+  -- Each segment up to 50 cells long, cut into pieces at most a cell long: the points a + (b - a) j / k on its chord,
+  -- normalized, lie on its arc in order, so the arc is the union of the arcs between consecutive ones. Longer
+  -- segments are compared with every stop of their shape.
+  SELECT shape_id, i, m_x, m_y, m_z, rho, a_x + v_x * (j::DOUBLE / k) AS p_x, a_y + v_y * (j::DOUBLE / k) AS p_y,
+         a_z + v_z * (j::DOUBLE / k) AS p_z, a_x + v_x * ((j + 1)::DOUBLE / k) AS q_x,
+         a_y + v_y * ((j + 1)::DOUBLE / k) AS q_y, a_z + v_z * ((j + 1)::DOUBLE / k) AS q_z
+  FROM (SELECT shape_id, i, m_x, m_y, m_z, rho, a_x, a_y, a_z, v_x, v_y, v_z, k, unnest(range(k)) AS j
+        FROM (SELECT *, greatest(1, ceil(chord / gtfs_vr_shapes_cell()))::BIGINT AS k
+              FROM segs WHERE chord <= 50 * gtfs_vr_shapes_cell()))
+), piece_ends AS (
+  SELECT shape_id, i, m_x, m_y, m_z, rho, p_x / pn AS p_x, p_y / pn AS p_y, p_z / pn AS p_z,
+         q_x / qn AS q_x, q_y / qn AS q_y, q_z / qn AS q_z
+  FROM (SELECT *, sqrt(p_x * p_x + p_y * p_y + p_z * p_z) AS pn, sqrt(q_x * q_x + q_y * q_y + q_z * q_z) AS qn
+        FROM seg_pieces)
+), piece_box AS (
+  -- The arc between unit vectors p and q is within 1 - cos(angle / 2) <= |q - p|^2 / 4 of their chord, so inside
+  -- the box of p and q grown by that (plus 1e-9 for rounding).
+  SELECT shape_id, i, m_x, m_y, m_z, rho,
+         floor((least(p_x, q_x) - mg) / gtfs_vr_shapes_cell())::BIGINT AS xlo,
+         floor((greatest(p_x, q_x) + mg) / gtfs_vr_shapes_cell())::BIGINT AS xhi,
+         floor((least(p_y, q_y) - mg) / gtfs_vr_shapes_cell())::BIGINT AS ylo,
+         floor((greatest(p_y, q_y) + mg) / gtfs_vr_shapes_cell())::BIGINT AS yhi,
+         floor((least(p_z, q_z) - mg) / gtfs_vr_shapes_cell())::BIGINT AS zlo,
+         floor((greatest(p_z, q_z) + mg) / gtfs_vr_shapes_cell())::BIGINT AS zhi
+  FROM (SELECT *, ((q_x - p_x) * (q_x - p_x) + (q_y - p_y) * (q_y - p_y) + (q_z - p_z) * (q_z - p_z)) / 4.0 + 1e-9 AS mg
+        FROM piece_ends)
+), seg_cells AS (
+  SELECT shape_id, i, m_x, m_y, m_z, rho, cx, cy, unnest(range(zlo, zhi + 1)) AS cz
+  FROM (SELECT *, unnest(range(ylo, yhi + 1)) AS cy
+        FROM (SELECT *, unnest(range(xlo, xhi + 1)) AS cx FROM piece_box))
+), near_ids AS MATERIALIZED (
+  -- The segments whose ball is within maxd of the stop (with 1 m of slack): every segment within maxd.
+  SELECT DISTINCT pair_id, shape_id, maxd, s_x, s_y, s_z, i
+  FROM (SELECT pc.pair_id, pc.shape_id, pc.maxd, pc.s_x, pc.s_y, pc.s_z, sc.i, sc.m_x, sc.m_y, sc.m_z, sc.rho
+        FROM pair_cells pc
+        JOIN seg_cells sc ON sc.shape_id = pc.shape_id AND sc.cx = pc.cx AND sc.cy = pc.cy AND sc.cz = pc.cz
+        UNION ALL
+        SELECT pr.pair_id, pr.shape_id, pr.maxd, pr.s_x, pr.s_y, pr.s_z, sg.i, sg.m_x, sg.m_y, sg.m_z, sg.rho
+        FROM pairs pr JOIN segs sg ON sg.shape_id = pr.shape_id
+        WHERE sg.chord > 50 * gtfs_vr_shapes_cell())
+  WHERE (s_x - m_x) * (s_x - m_x) + (s_y - m_y) * (s_y - m_y) + (s_z - m_z) * (s_z - m_z)
+        <= (rho + (maxd + 1.0) / 6371010.0) * (rho + (maxd + 1.0) / 6371010.0)
 ), proj AS (
-  SELECT pr.pair_id, pr.maxd, pr.s_x, pr.s_y, pr.s_z, sg.*,
-         CASE WHEN sg.n2 = 0 THEN 0.0 ELSE (pr.s_x * sg.n_x + pr.s_y * sg.n_y + pr.s_z * sg.n_z) / sg.n2 END AS t
-  FROM pairs pr JOIN gtfs_vr_shapes_match_segments() sg ON sg.shape_id = pr.shape_id
+  SELECT nr.pair_id, nr.maxd, nr.s_x, nr.s_y, nr.s_z, sg.i, sg.geo, sg.a_x, sg.a_y, sg.a_z, sg.b_x, sg.b_y, sg.b_z,
+         sg.n_x, sg.n_y, sg.n_z, sg.n2,
+         CASE WHEN sg.n2 = 0 THEN 0.0 ELSE (nr.s_x * sg.n_x + nr.s_y * sg.n_y + nr.s_z * sg.n_z) / sg.n2 END AS t
+  FROM near_ids nr JOIN segs sg ON sg.shape_id = nr.shape_id AND sg.i = nr.i
 ), proj2 AS (
   SELECT *, s_x - n_x * t AS p_x, s_y - n_y * t AS p_y, s_z - n_z * t AS p_z FROM proj
 ), proj3 AS (
@@ -291,52 +365,74 @@ WITH pts AS MATERIALIZED (
          1.0 / sqrt(p_x * p_x + p_y * p_y + p_z * p_z) AS p_inv
   FROM proj2
 ), proj4 AS (
-  SELECT pair_id, maxd, s_x, s_y, s_z, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, next_len,
+  SELECT pair_id, maxd, s_x, s_y, s_z, i, geo, a_x, a_y, a_z, b_x, b_y, b_z,
          CASE WHEN inside THEN p_x * p_inv WHEN a_closer THEN a_x ELSE b_x END AS c_x,
          CASE WHEN inside THEN p_y * p_inv WHEN a_closer THEN a_y ELSE b_y END AS c_y,
          CASE WHEN inside THEN p_z * p_inv WHEN a_closer THEN a_z ELSE b_z END AS c_z
   FROM proj3
 ), seg_d AS (
-  SELECT pair_id, maxd, i, next_len,
+  SELECT pair_id, maxd, i,
          gtfs_vr_shapes_angle(s_x, s_y, s_z, c_x, c_y, c_z) * 6371010.0 AS d,
          gtfs_vr_shapes_angle(s_x, s_y, s_z, b_x, b_y, b_z) * 6371010.0 AS e,
          {'g': geo + gtfs_vr_shapes_angle(c_x, c_y, c_z, a_x, a_y, a_z) * 6371010.0,
           'd': gtfs_vr_shapes_angle(s_x, s_y, s_z, c_x, c_y, c_z) * 6371010.0,
           'i': i::BIGINT, 't': 0::INTEGER, 'f': 0.0::DOUBLE} AS m
   FROM proj4
-), pair_segs AS MATERIALIZED (
-  -- One streaming pass over every (pair, segment), which can be hundreds of millions of rows: the closest segment, and
-  -- the segments within maxd with the one before each, the only rows the windows below read. A segment ends where the
-  -- next one starts, so the segment before one within maxd ends within maxd + the next segment's length (+ 1 m).
-  SELECT pair_id, maxd, arg_min(m, {'d': d, 'i': i}) AS closest,
-         list({'i': i, 'd': d, 'e': e, 'm': m}) FILTER (WHERE d <= maxd OR e <= maxd + next_len + 1.0) AS near
-  FROM seg_d GROUP BY pair_id, maxd
-), seg_n AS (
-  SELECT pair_id, maxd, x.i AS i, x.d AS d, x.e AS e, x.m AS m
-  FROM (SELECT pair_id, maxd, unnest(near) AS x FROM pair_segs)
 ), seg_w AS (
   -- ShapePoints.matchesFromLocation: one local match per run of segments within maxd, a new run starting where the
-  -- previous segment was getting further away and this one comes back closer than its end. The previous row of a
-  -- segment within maxd is the segment before it (pair_segs keeps it).
-  SELECT *, d <= maxd AS in_range, lag(d <= maxd) OVER w AS prev_in, lag(d) OVER w AS prev_d, lag(e) OVER w AS prev_e
-  FROM seg_n
+  -- previous segment is not within maxd, or was getting further away and this one comes back closer than its end.
+  SELECT *, lag(i) OVER w AS prev_i, lag(d) OVER w AS prev_d, lag(e) OVER w AS prev_e
+  FROM seg_d WHERE d <= maxd
   WINDOW w AS (PARTITION BY pair_id ORDER BY i)
 ), seg_g AS (
-  SELECT *, sum(CASE WHEN in_range AND (prev_in IS NULL OR NOT prev_in OR (prev_e > prev_d AND d < prev_e))
-                     THEN 1 ELSE 0 END) OVER (PARTITION BY pair_id ORDER BY i ROWS UNBOUNDED PRECEDING) AS grp
+  SELECT *, sum(CASE WHEN prev_i IS NULL OR prev_i <> i - 1 OR (prev_e > prev_d AND d < prev_e) THEN 1 ELSE 0 END)
+              OVER (PARTITION BY pair_id ORDER BY i ROWS UNBOUNDED PRECEDING) AS grp
   FROM seg_w
 ), local_matches AS (
-  SELECT pair_id, grp, min(i) AS i, arg_min(m, {'d': d, 'i': i}) AS m FROM seg_g WHERE in_range GROUP BY pair_id, grp
-), pair_matches AS (
+  SELECT pair_id, grp, min(i) AS i, arg_min(m, {'d': d, 'i': i}) AS m FROM seg_g GROUP BY pair_id, grp
+), pair_matches AS MATERIALIZED (
   SELECT pair_id, list(m ORDER BY i) AS cands, count(*) AS cnt, arg_min(m, {'d': m.d, 'i': i}) AS best
   FROM local_matches GROUP BY pair_id
+), far_proj AS (
+  -- A stop with no segment within maxd: the closest point of the whole shape, as above (the same expressions).
+  SELECT pr.pair_id, pr.s_x, pr.s_y, pr.s_z, sg.i, sg.geo, sg.a_x, sg.a_y, sg.a_z, sg.b_x, sg.b_y, sg.b_z,
+         sg.n_x, sg.n_y, sg.n_z, sg.n2,
+         CASE WHEN sg.n2 = 0 THEN 0.0 ELSE (pr.s_x * sg.n_x + pr.s_y * sg.n_y + pr.s_z * sg.n_z) / sg.n2 END AS t
+  FROM (SELECT * FROM pairs WHERE pair_id NOT IN (SELECT pair_id FROM pair_matches)) pr
+  JOIN segs sg ON sg.shape_id = pr.shape_id
+), far_proj2 AS (
+  SELECT *, s_x - n_x * t AS p_x, s_y - n_y * t AS p_y, s_z - n_z * t AS p_z FROM far_proj
+), far_proj3 AS (
+  SELECT *,
+         n2 <> 0
+           AND a_x * (p_y * n_z - p_z * n_y) + a_y * (p_z * n_x - p_x * n_z) + a_z * (p_x * n_y - p_y * n_x) > 0
+           AND b_x * (n_y * p_z - n_z * p_y) + b_y * (n_z * p_x - n_x * p_z) + b_z * (n_x * p_y - n_y * p_x) > 0
+           AS inside,
+         (s_x - a_x) * (s_x - a_x) + (s_y - a_y) * (s_y - a_y) + (s_z - a_z) * (s_z - a_z)
+           <= (s_x - b_x) * (s_x - b_x) + (s_y - b_y) * (s_y - b_y) + (s_z - b_z) * (s_z - b_z) AS a_closer,
+         1.0 / sqrt(p_x * p_x + p_y * p_y + p_z * p_z) AS p_inv
+  FROM far_proj2
+), far_proj4 AS (
+  SELECT pair_id, s_x, s_y, s_z, i, geo, a_x, a_y, a_z,
+         CASE WHEN inside THEN p_x * p_inv WHEN a_closer THEN a_x ELSE b_x END AS c_x,
+         CASE WHEN inside THEN p_y * p_inv WHEN a_closer THEN a_y ELSE b_y END AS c_y,
+         CASE WHEN inside THEN p_z * p_inv WHEN a_closer THEN a_z ELSE b_z END AS c_z
+  FROM far_proj3
+), far_d AS (
+  SELECT pair_id, i, gtfs_vr_shapes_angle(s_x, s_y, s_z, c_x, c_y, c_z) * 6371010.0 AS d,
+         {'g': geo + gtfs_vr_shapes_angle(c_x, c_y, c_z, a_x, a_y, a_z) * 6371010.0,
+          'd': gtfs_vr_shapes_angle(s_x, s_y, s_z, c_x, c_y, c_z) * 6371010.0,
+          'i': i::BIGINT, 't': 0::INTEGER, 'f': 0.0::DOUBLE} AS m
+  FROM far_proj4
 ), pair_closest AS (
-  -- ShapePoints.matchFromLocation: the closest point of the shape (first segment on ties), or its only point.
-  SELECT pair_id, closest FROM pair_segs
+  -- ShapePoints.matchFromLocation: the closest point of the shape (first segment on ties), or its only point. Only
+  -- read for a stop without potential matches.
+  SELECT pair_id, arg_min(m, {'d': d, 'i': i}) AS closest FROM far_d GROUP BY pair_id
   UNION ALL
   SELECT pr.pair_id, {'g': 0.0::DOUBLE, 'd': gtfs_vr_shapes_angle(pr.s_x, pr.s_y, pr.s_z, p.x, p.y, p.z) * 6371010.0,
                       'i': 0::BIGINT, 't': 1::INTEGER, 'f': 0.0::DOUBLE}
-  FROM pairs pr JOIN pts p ON p.shape_id = pr.shape_id AND p.n_pts = 1
+  FROM pairs pr JOIN pts p ON p.shape_id = pr.shape_id
+  WHERE pr.shape_id IN (SELECT shape_id FROM shapes WHERE n_pts = 1)
 ), stops_geo AS MATERIALIZED (
   SELECT js.*, coalesce(pm.cands, []) AS cands, coalesce(pm.cnt, 0) AS cnt, pm.best, pc.closest
   FROM job_stops js
@@ -434,31 +530,55 @@ WITH pts AS MATERIALIZED (
   FROM stops_scope
   WHERE NOT is_user AND (mode = 0 OR k_stop IS NULL OR k <= k_stop)
     AND ((cnt = 0 AND closest.d > maxd) OR cnt > 20)
-), dp AS (
-  SELECT trip_row, mode,
-         list_reduce(list_prepend(
-           {'k': -1::BIGINT, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[],
-            'assigns': [{'score': 0.0::DOUBLE, 'maxg': 0.0::DOUBLE,
-                         'path': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[]}],
-            'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
-            'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)},
-           list({'k': k::BIGINT, 'cands': mcands,
-                 'assigns': []::STRUCT(score DOUBLE, maxg DOUBLE, path STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[])[],
-                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
-                 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)} ORDER BY k)),
-           lambda acc, el: gtfs_vr_shapes_assign_step(acc, el)) AS r
+), dp_groups AS MATERIALIZED (
+  -- The (trip, mode) whose matching runs: every stop has a potential match. When each stop has exactly one, the only
+  -- assignment is those matches, feasible up to the first stop whose match is before the previous one's (prev_g > g;
+  -- the empty assignment starts at 0): single_steps finds it with a window, the others run findBestMatches.
+  SELECT trip_row, mode, bool_and(len(mcands) = 1 AND mcands[1].g IS NOT NULL AND mcands[1].d IS NOT NULL) AS single
   FROM stops_scope
   GROUP BY trip_row, mode
   HAVING bool_and(len(mcands) > 0)
+), single_steps AS (
+  SELECT s.trip_row, s.mode, s.k, s.mcands[1] AS m, lag(s.mcands[1]) OVER w AS pm,
+         coalesce(lag(s.mcands[1].g) OVER w, 0.0) AS prev_g
+  FROM stops_scope s
+  JOIN dp_groups dg ON dg.trip_row = s.trip_row AND dg.mode = s.mode AND dg.single
+  WINDOW w AS (PARTITION BY s.trip_row, s.mode ORDER BY s.k)
+), single_fail AS (
+  SELECT trip_row, mode, min(k) FILTER (WHERE prev_g > m.g) AS fail_k FROM single_steps GROUP BY trip_row, mode
+), dp AS (
+  SELECT s.trip_row, s.mode,
+         list_reduce(list_prepend(
+           {'k': -1::BIGINT, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[],
+            'assigns': [{'score': 0.0::DOUBLE, 'maxg': 0.0::DOUBLE, 'last': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
+                         'far': []::STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[]}],
+            'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)},
+           list({'k': s.k::BIGINT, 'cands': s.mcands,
+                 'assigns': []::STRUCT(score DOUBLE, maxg DOUBLE, last STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
+                                       far STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[])[],
+                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)} ORDER BY s.k)),
+           lambda acc, el: gtfs_vr_shapes_assign_step(acc, el)) AS r
+  FROM stops_scope s
+  JOIN dp_groups dg ON dg.trip_row = s.trip_row AND dg.mode = s.mode AND NOT dg.single
+  GROUP BY s.trip_row, s.mode
 ), order_problems AS (
   SELECT trip_row, mode, 1 AS phase, r.fail AS k, 'order' AS kind, r.fm AS m, 0 AS cnt, r.pm AS pm
   FROM dp WHERE r.fail IS NOT NULL
+  UNION ALL
+  SELECT ss.trip_row, ss.mode, 1, ss.k, 'order', ss.m, 0, ss.pm
+  FROM single_steps ss
+  JOIN single_fail sf ON sf.trip_row = ss.trip_row AND sf.mode = ss.mode AND sf.fail_k = ss.k
 ), user_checks AS (
   -- isValidStopsToShapeMatchFromUserDistance: every match of the best assignment within 100 m (no large stations).
-  SELECT trip_row, mode, unnest(list_transform(
-           list_filter(r.assigns, lambda p5: p5.score = list_min(list_transform(r.assigns, lambda q5: q5.score)))[1].path,
-           lambda m5, i5: {'k': i5 - 1, 'm': m5})) AS km
+  SELECT trip_row, mode,
+         unnest(list_filter(r.assigns,
+                            lambda p5: p5.score = list_min(list_transform(r.assigns, lambda q5: q5.score)))[1].far) AS km
   FROM dp WHERE mode = 1 AND r.fail IS NULL
+  UNION ALL
+  SELECT ss.trip_row, ss.mode, {'k': ss.k::BIGINT, 'm': ss.m}
+  FROM single_steps ss
+  JOIN single_fail sf ON sf.trip_row = ss.trip_row AND sf.mode = ss.mode AND sf.fail_k IS NULL
+  WHERE ss.mode = 1 AND ss.m.d > 100.0
 ), problems AS (
   SELECT trip_row, mode, phase, k, kind, m, cnt, NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE) AS pm
   FROM cand_problems
@@ -489,12 +609,20 @@ WITH p AS MATERIALIZED (
 ), loc AS (
   SELECT nid, 1 AS w, shape_id, m, s_lat, s_lon FROM p
   UNION ALL SELECT nid, 2 AS w, shape_id, pm, prev_s_lat, prev_s_lon FROM p WHERE kind = 'order'
+), loc_pts AS (
+  -- gtfs_vr_shapes_points() of the reported shapes only, with the next point's coordinates.
+  SELECT shape_id, lat, lon, lead(lat) OVER w AS next_lat, lead(lon) OVER w AS next_lon,
+         row_number() OVER w AS pt_index
+  FROM (SELECT shape_id, shape_pt_sequence, csv_row_number, coalesce(shape_pt_lat, 0) AS lat,
+               coalesce(shape_pt_lon, 0) AS lon
+        FROM gtfs_v_shapes WHERE shape_id IN (SELECT shape_id FROM loc))
+  WINDOW w AS (PARTITION BY shape_id ORDER BY shape_pt_sequence, csv_row_number)
 ), loc2 AS MATERIALIZED (
   -- Vertex a = point m.i, b = the next point (a itself at the end of the shape).
-  SELECT l.nid, l.w, l.m, [l.s_lat, l.s_lon, a.lat, a.lon, coalesce(b.lat, a.lat), coalesce(b.lon, a.lon)] AS degs
+  SELECT l.nid, l.w, l.m,
+         [l.s_lat, l.s_lon, a.lat, a.lon, coalesce(a.next_lat, a.lat), coalesce(a.next_lon, a.lon)] AS degs
   FROM loc l
-  JOIN gtfs_vr_shapes_points() a ON a.shape_id = l.shape_id AND a.pt_index = l.m.i + 1
-  LEFT JOIN gtfs_vr_shapes_points() b ON b.shape_id = l.shape_id AND b.pt_index = l.m.i + 2
+  JOIN loc_pts a ON a.shape_id = l.shape_id AND a.pt_index = l.m.i + 1
 ), pts AS (
   -- S1Angle.degrees: radians = degrees * (Math.PI / 180).
   SELECT nid, w, m,
