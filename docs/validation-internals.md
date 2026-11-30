@@ -124,6 +124,15 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    header lacks it) and, for typed columns, the value Java parses, `p_<column>`. A typed column keeps its raw value only
    where a notice reads it: the row is not plain, or the value does not parse. That NULL saves the text of most times,
    numbers and dates.
+   The rows come from `gtfs_vc_wide_rows()`, which splits each line once, as cheaply as the line allows: a line
+   whose values need no trimming is only split on commas; a line whose quoted values hold no quote, and whose
+   unquoted values need no trimming, is split at its quotes; only the other quoted lines go through the tokenizer.
+   An empty value stays `''` there and becomes NULL with one `nullif` per column. It also counts more lines as plain:
+   a line of characters from space to `~` whose values neither start nor end with a space can have no character
+   notice either (all of the Chicago CTA feed's 5.8 million `stop_times` lines; half of them before). `trimmed` says
+   every value is already trimmed, so typed values are parsed without trimming them again, with
+   `gtfs_vc_wide_time` (an `INTERVAL` cast: the same seconds as `gtfs_vc_time` for each of the 3,996,000 texts its
+   pattern matches, on v2.0.0 and v1.4.3) and `gtfs_vc_wide_double`.
    The lines and records have no reader after this step and are replaced with empty tables.
 5. Row-length notices (from `row_length`), then `gtfs_vc_cell_notices_<table>()` (RowParser and DefaultFieldValidator
    checks, one column at a time, on rows of the header's length) and the entities, `gtfs_vc_entities_<table>()`.
@@ -243,7 +252,29 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
   trip (it keeps a sort state for every trip: on the MTA Brooklyn bus feed, 58,357 trips, it alone ran out of the
   browser's 3.1 GiB) and never a shared view of every stop_times column with a window over all of them. Restrict the
   expensive part to the trips that can be reported (for example, travel speed pairs far stops only for the end stops
-  that some earlier departure could reach too fast).
+  that some earlier departure could reach too fast, and not at all in a group of trips whose stop times bound every
+  pair's speed below the limit).
+- Do no more work than the Java validator does, and less where SQL allows. Java sorts each trip's stop times once,
+  while loading, and finds duplicate keys while it builds each table's index; a SQL rule sorts again. So find the
+  rows or trips that can produce a notice first, without a sort (a hash aggregate of counts or of sums of hashes per
+  trip) or with a per-trip `list_sort` of one column (a HUGEINT packing the order key and the compared values), and
+  run the window only on those. The other stop_times rules, duplicate keys and travel speed (once per group of trips
+  with the same stop times, as Java does) work this way.
+- A hash only selects candidates: DuckDB's `hash()` collides (in the Paris feed, 81 pairs of `trip_id` values such
+  as `...CRL12025_94_47389424` and `...CRL12025_93_47389454` share a hash, on v2.0.0 and v1.4.3), so compare the real
+  values before reporting.
+- To take the first or last row of a group, use `arg_min`/`arg_max` with a struct key that holds the window's order
+  (ties and NULLs included), not `row_number() = 1`.
+- For geometry within a distance, join plain-column grid cells and filter by a bounding ball. Stop-to-shape matching
+  cuts each shape segment into pieces one 500 m cell of the unit sphere long and looks a stop up in the cells within
+  the matching distance, instead of pairing every stop with every segment of its shape (61 million pairs on the Paris
+  feed). Only a stop with no segment within that distance, and a segment over 50 cells long, meet every segment or
+  stop of their shape.
+- DuckDB v1.4.3 plans an ASOF join as a nested loop when it underestimates the probe side (2.9 s on the San Diego
+  feed). When the joined value never decreases along the key (a shape's distance traveled along its points), a running
+  maximum over the union of both sides, sorted by the key, gives the same rows.
+- A windowed `sum` of DOUBLEs adds in an order that depends on its partitioning: keep the `PARTITION BY` of a sum
+  whose value reaches a notice (travel speed's `distanceKm`), or the last bits change.
 - Join on plain columns. An equality whose sides span three relations, such as `l2.cx = l1.cx + o.dx` over a cross
   join with `o`, is not a join key: DuckDB joins on the other conditions and filters, so a grid lookup became a
   comparison of every stop with every other one. Compute the key in a CTE first. `harness.plan()` returns the
