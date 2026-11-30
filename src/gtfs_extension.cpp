@@ -296,14 +296,20 @@ static string ValidateDataset(ClientContext &context, const FunctionParameters &
 static string StatementText(const string &query) {
 	optional_idx first;
 	optional_idx last;
+	// Where the comments after the last token start, if any.
+	optional_idx trailing;
 	for (auto &token : Parser::Tokenize(query)) {
 		if (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			if (first.IsValid() && !trailing.IsValid()) {
+				trailing = token.start;
+			}
 			continue;
 		}
 		if (!first.IsValid()) {
 			first = token.start;
 		}
 		last = token.start;
+		trailing = optional_idx();
 	}
 	if (!first.IsValid()) {
 		throw InternalException("gtfs_validate_sql: a parsed statement has no token");
@@ -312,7 +318,10 @@ static string StatementText(const string &query) {
 		return query.substr(first.GetIndex(), last.GetIndex() + 1 - first.GetIndex());
 	}
 	// DuckDB 1.4 ends the text of each statement but the last right before its semicolon.
-	return query.substr(first.GetIndex()) + ";";
+	auto end = trailing.IsValid() ? trailing.GetIndex() : query.size();
+	auto text = query.substr(first.GetIndex(), end - first.GetIndex());
+	StringUtil::RTrim(text);
+	return text + ";";
 }
 
 struct GtfsValidateSqlData : public TableFunctionData {

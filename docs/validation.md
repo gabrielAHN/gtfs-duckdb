@@ -90,6 +90,58 @@ DuckDB v1.4, the version of DuckDB-WASM that GTFS Viz runs in the browser, commi
 memory for the same feed. With `SET threads=1` the New York feed takes 6.0 s at `memory_limit='2GB'` (1.9 GiB), and
 the 150 MB file runs out of memory at 2 GB on one thread too. Use DuckDB v2.0 for feeds larger than New York City's.
 
+For large feeds on DuckDB v2.0, run the statements one by one instead (next section).
+
+## Running the statements one by one
+
+`gtfs_validate_sql(directory[, date])` takes the PRAGMA's arguments and returns the statements the PRAGMA runs, one
+row each, without running them:
+
+| Column | Type | Content |
+|---|---|---|
+| `step` | BIGINT | 1, 2, … in the order the PRAGMA runs them |
+| `section` | VARCHAR | `schema`, `begin`, `load`, `missing` or `finish` |
+| `file` | VARCHAR | the file a `load` or `missing` statement reads or records, such as `stops.txt`; NULL otherwise |
+| `sql` | VARCHAR | one statement, ending with `;` |
+
+It checks its arguments as the PRAGMA does, with the same errors, and looks only at which files exist.
+
+Why: DuckDB v2.0 runs every statement a PRAGMA expands into as one transaction, so nothing the validation writes is
+freed before it ends, and its memory and temp space must hold everything it wrote. Run as separate queries, each
+statement commits on its own, and a working table that a statement replaces or empties is freed at that commit. With
+2 threads and `memory_limit='4096MB'` on DuckDB v2.0.0, the Paris feed (809 MB `stop_times.txt`) ran out of 3 GiB of
+temp space as a PRAGMA, and finished in 56 s with 1.35 GiB of temp space one statement at a time.
+
+Run the statements in `step` order, in one connection (the tables are temporary), each as its own query and outside
+any explicit transaction. The last one returns the PRAGMA's result, the summary, and `gtfs_validation_notices` then
+holds the same notices as after the PRAGMA.
+
+In the DuckDB CLI, write them to a script and read it; the CLI runs each statement of a script as its own query:
+
+```sql
+LOAD gtfs;
+.mode list
+.headers off
+.output validate.sql
+SELECT sql FROM gtfs_validate_sql('feed', '2026-11-24') ORDER BY step;
+.output
+.mode duckbox
+.read validate.sql
+```
+
+In Python:
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute("LOAD gtfs")
+statements = [row[0] for row in con.sql("SELECT sql FROM gtfs_validate_sql('feed', '2026-11-24') ORDER BY step").fetchall()]
+for sql in statements[:-1]:
+    con.execute(sql)
+summary = con.execute(statements[-1]).fetchall()  # the PRAGMA's result, one row per notice code
+```
+
 ## What is validated
 
 The 8 files `gtfs_import` reads: `stops.txt`, `pathways.txt`, `routes.txt`, `trips.txt`, `stop_times.txt`,
