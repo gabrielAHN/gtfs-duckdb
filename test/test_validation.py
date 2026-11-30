@@ -201,7 +201,11 @@ def run_partial(feed, table, stop_at, queries, bin):
         Path(path).write_text("\n".join(script))
         env = {k: v for k, v in os.environ.items() if k != "AI_AGENT"}
         proc = subprocess.run(
-            [bin, "-bail", "-batch", ":memory:", "-c", f".read {path}"], capture_output=True, text=True, env=env, cwd=tmp
+            [bin, "-bail", "-batch", ":memory:", "-c", f".read {path}"],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp,
         )
         if proc.returncode != 0 or "Error" in proc.stderr:
             raise RuntimeError(f"{bin} failed ({proc.returncode}): {proc.stderr.strip()[-4000:]}")
