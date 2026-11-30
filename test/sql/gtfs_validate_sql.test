@@ -71,7 +71,7 @@ gtfs_validate_sql: the date must be YYYY-MM-DD, got 24/11/2026
 statement error
 SELECT * FROM gtfs_validate_sql('feed[1]');
 ----
-gtfs_validate_sql: feed[1] has *, ? or [, which DuckDB reads as a file pattern
+which DuckDB reads as a file pattern
 
 statement error
 SELECT * FROM gtfs_validate_sql('/nonexistent/gtfs-validate-sql');

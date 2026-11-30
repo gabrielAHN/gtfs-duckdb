@@ -346,7 +346,11 @@ class PipelineTest(unittest.TestCase):
 
     def test_directory_with_pattern_characters_is_an_error(self):
         # read_blob reads "feed[1]/stops.txt" as a pattern: with a sibling feed1 it reads feed1/stops.txt instead.
-        for name, sibling in (("feed[1]", "feed1"), ("feed*", "feedx"), ("feed?", "feedx")):
+        # Outside Windows a backslash is a glob escape too: "feed\1" matches feed1.
+        cases = [("feed[1]", "feed1"), ("feed*", "feedx"), ("feed?", "feedx")]
+        if os.name != "nt":
+            cases.append(("feed\\1", "feed1"))
+        for name, sibling in cases:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 feed = harness.materialize("base", Path(tmp) / name)
                 harness.materialize("base", Path(tmp) / sibling)

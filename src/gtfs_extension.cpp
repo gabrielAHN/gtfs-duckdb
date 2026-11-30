@@ -242,8 +242,17 @@ static vector<GtfsValidateSection> ValidateSections(ClientContext &context, cons
 		date = "DATE " + QuoteLiteral(text);
 	}
 	// read_blob reads a path with *, ? or [ as a glob pattern, which can match another directory's files instead.
-	if (directory.find_first_of("*?[") != string::npos) {
-		throw InvalidInputException("%s: %s has *, ? or [, which DuckDB reads as a file pattern", function, directory);
+	// Outside Windows its glob also reads a backslash as an escape, so every file would read as missing.
+#ifdef _WIN32
+	const string pattern_characters = "*?[";
+	const string pattern_names = "*, ? or [";
+#else
+	const string pattern_characters = "*?[\\";
+	const string pattern_names = "*, ?, [ or \\";
+#endif
+	if (directory.find_first_of(pattern_characters) != string::npos) {
+		throw InvalidInputException("%s: %s has %s, which DuckDB reads as a file pattern", function, directory,
+		                            pattern_names);
 	}
 	auto &fs = FileSystem::GetFileSystem(context);
 	vector<string> paths;

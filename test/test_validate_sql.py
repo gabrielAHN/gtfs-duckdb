@@ -37,12 +37,15 @@ class ValidateSqlTest(unittest.TestCase):
         """What each CLI session runs first: loading the extension."""
         return [f"LOAD {quote(Path(os.environ['GTFS_EXTENSION']).resolve())};"]
 
-    def cli(self, tmp, name, script):
+    def run_cli(self, tmp, name, script):
         path = Path(tmp) / f"{name}.sql"
         path.write_text("\n".join(self.setup_statements() + script) + "\n")
         env = {k: v for k, v in os.environ.items() if k != "AI_AGENT"}
         cmd = [harness.duckdb_bins()[0], "-bail", "-batch", "-unsigned", ":memory:", "-c", f".read {path}"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=tmp, timeout=600)
+        return subprocess.run(cmd, capture_output=True, text=True, env=env, cwd=tmp, timeout=600)
+
+    def cli(self, tmp, name, script):
+        proc = self.run_cli(tmp, name, script)
         self.assertEqual(proc.returncode, 0, proc.stderr[-4000:])
         self.assertNotIn("Error", proc.stderr)
 
@@ -139,6 +142,20 @@ class ValidateSqlTest(unittest.TestCase):
             _, plain_notices = self.check(plain)
             _, odd_notices = self.check(odd)
         self.assertEqual(odd_notices, plain_notices)
+
+    @unittest.skipIf(os.name == "nt", "a backslash separates paths on Windows")
+    def test_directory_with_backslash_is_an_error(self):
+        # DuckDB's glob reads a backslash as an escape outside Windows: "feed\1" would match feed1, or no file.
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = harness.materialize("base", Path(tmp) / "feed\\1")
+            harness.materialize("base", Path(tmp) / "feed1")
+            for name, sql in (
+                ("function", f"SELECT * FROM gtfs_validate_sql({quote(feed)});"),
+                ("pragma", f"PRAGMA gtfs_validate({quote(feed)});"),
+            ):
+                proc = self.run_cli(tmp, name, [sql])
+                self.assertNotEqual(proc.returncode, 0, proc.stdout[-2000:])
+                self.assertIn("which DuckDB reads as a file pattern", proc.stderr)
 
 
 if __name__ == "__main__":
