@@ -598,90 +598,137 @@ WHERE c.st_row <> e.last_st.r
 -- dictionary (Maps.newHashMapWithExpectedSize(12): 16 buckets, doubled while size > 0.75 * buckets; insertion = first
 -- file appearance; a bucket iterates in insertion order). Consecutive notices
 -- carry that first trip's stop times for every trip of the group; far-stop notices carry each trip's own stop times.
+-- Cost: a trip whose (route, count, xor of its stop times' hashes) is unique is a group of its own (equal keys have
+-- equal signatures), so only the trips sharing a signature get the ordered list key. A trip is keyed by its first
+-- stop_times row (first_row, unique): the windows over the lead trips' stop times partition by that integer (but cum's,
+-- see seg) and carry numbers only, and the texts of the reported stop times are looked up at the end. As in Java,
+-- distances and both checks run once per group, on its lead trip, and the far-stop pass skips the groups that
+-- cannot fail it (risky).
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_travel_speed() AS TABLE
-WITH dict AS (
-  SELECT x.trip_id, min(x.csv_row_number) AS first_row,
-    list_transform(
-      list_sort(list({'k': gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number),
-                      's': coalesce(x.stop_id, ''), 'a': coalesce(x.arrival_time, 0),
-                      'd': coalesce(x.departure_time, 0)}), 'ASC', 'NULLS LAST'),
-      lambda e: {'s': e.s, 'a': e.a, 'd': e.d}) AS stop_key
+WITH trip_sig AS (
+  SELECT x.trip_id, min(x.csv_row_number) AS first_row, count(*) AS n,
+    bit_xor(hash(coalesce(x.stop_id, ''), coalesce(x.arrival_time, 0), coalesce(x.departure_time, 0))) AS sig
   FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['routes.txt', 'trips.txt', 'stop_times.txt', 'stops.txt'])
   GROUP BY x.trip_id
 ),
 capacity AS (
   SELECT min(1::BIGINT << r.i) AS buckets FROM range(4, 40) r(i)
-  WHERE (SELECT count(*) FROM dict) * 4 <= (1::BIGINT << r.i) * 3
+  WHERE (SELECT count(*) FROM trip_sig) * 4 <= (1::BIGINT << r.i) * 3
 ),
+trip_k AS MATERIALIZED (
+  SELECT d.trip_id, t.csv_row_number AS trip_row, t.route_id, d.first_row,
+    count(*) OVER (PARTITION BY coalesce(t.route_id, ''), d.n, d.sig) > 1 AS shared
+  FROM trip_sig d
+  JOIN gtfs_vr_stoptimes_trip_by_id() t ON t.trip_id = d.trip_id
+),
+shared_key AS (
+  SELECT x.trip_id,
+    list_transform(
+      list_sort(list({'k': gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number),
+                      's': coalesce(x.stop_id, ''), 'a': coalesce(x.arrival_time, 0),
+                      'd': coalesce(x.departure_time, 0)}), 'ASC', 'NULLS LAST'),
+      lambda e: {'s': e.s, 'a': e.a, 'd': e.d}) AS stop_key
+  FROM gtfs_v_stop_times x
+  WHERE x.trip_id IN (SELECT k.trip_id FROM trip_k k WHERE k.shared)
+  GROUP BY x.trip_id
+),
+-- Each trip with its group's lead trip (lead_tk: the lead's first_row).
 member AS MATERIALIZED (
-  SELECT k.trip_id, k.trip_row, k.route_id,
-    first_value(k.trip_id) OVER (PARTITION BY k.route_key, k.stop_key ORDER BY k.bucket, k.first_row) AS lead_trip_id
+  SELECT k.trip_id, k.trip_row, k.route_id, k.first_row, k.trip_id AS lead_trip_id, k.first_row AS lead_tk
+  FROM trip_k k WHERE NOT k.shared
+  UNION ALL
+  SELECT g.m.trip_id, g.m.trip_row, g.m.route_id, g.m.first_row, g.lead.t AS lead_trip_id, g.lead.f AS lead_tk
   FROM (
-    SELECT d.trip_id, t.csv_row_number AS trip_row, t.route_id, coalesce(t.route_id, '') AS route_key, d.stop_key,
-      gtfs_vr_stoptimes_java_bucket(d.trip_id, capacity.buckets) AS bucket, d.first_row
-    FROM dict d
-    JOIN gtfs_vr_stoptimes_trip_by_id() t ON t.trip_id = d.trip_id
-    CROSS JOIN capacity
-  ) k
+    SELECT unnest(h.ms) AS m, h.lead FROM (
+      SELECT arg_min({'t': k.trip_id, 'f': k.first_row}, {'b': k.bucket, 'f': k.first_row}) AS lead,
+        list({'trip_id': k.trip_id, 'trip_row': k.trip_row, 'route_id': k.route_id, 'first_row': k.first_row}) AS ms
+      FROM (
+        SELECT k.trip_id, k.trip_row, k.route_id, coalesce(k.route_id, '') AS route_key, d.stop_key,
+          gtfs_vr_stoptimes_java_bucket(k.trip_id, capacity.buckets) AS bucket, k.first_row
+        FROM trip_k k
+        JOIN shared_key d ON d.trip_id = k.trip_id
+        CROSS JOIN capacity
+      ) k
+      GROUP BY k.route_key, k.stop_key
+    ) h
+  ) g
 ),
 lead_trip AS (
-  SELECT m.trip_id, gtfs_vr_stoptimes_max_speed_kph(r.route_type) AS max_kph
+  SELECT m.trip_id, m.first_row AS tk, gtfs_vr_stoptimes_max_speed_kph(r.route_type) AS max_kph
   FROM member m JOIN gtfs_vr_stoptimes_route_by_id() r ON r.route_id = m.route_id
-  WHERE m.trip_id = m.lead_trip_id
+  WHERE m.first_row = m.lead_tk
 ),
 -- The stop times of the lead trips in byTripId order (idx), with their stop's location, and from the same sort:
 -- start_ok, whether the first stop time has a location and a departure (validateConsecutiveStops does nothing
--- otherwise), and (plat, plon), the last location before each stop time, (0, 0) when none (validateFarStops: the first
--- stop counts as located at (0, 0) when it has no location).
-ls AS MATERIALIZED (
-  SELECT y.*,
-    (row_number() OVER (PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) - 1)::INTEGER
+-- otherwise); (plat, plon), the last location before each stop time, (0, 0) when none (validateFarStops: the first
+-- stop counts as located at (0, 0) when it has no location); for validateConsecutiveStops, prev, the last earlier
+-- stop time it accepts as an end (a location and an arrival), else the first one, and stuck_before, how many of those
+-- lack a departure (the start sticks to the first accepted end without a departure, and the first stop time has one).
+ls AS (
+  SELECT y.tk, y.trip_id, y.csv_row_number, y.arrival_time, y.departure_time, y.max_kph, y.stop_found, y.lat, y.lon,
+    (row_number() OVER (PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) - 1)::INTEGER
       AS idx,
+    lag(y.departure_time) OVER (PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS pdep,
     first_value(y.lat IS NOT NULL AND y.departure_time IS NOT NULL) OVER (
-      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS start_ok,
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS start_ok,
     coalesce(last_value(y.lat IGNORE NULLS) OVER (
-      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plat,
     coalesce(last_value(y.lon IGNORE NULLS) OVER (
-      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
-      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plon
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plon,
+    coalesce(sum((y.lat IS NOT NULL AND y.arrival_time IS NOT NULL AND y.departure_time IS NULL)::INTEGER) OVER (
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before,
+    coalesce(last_value(CASE WHEN y.lat IS NOT NULL AND y.arrival_time IS NOT NULL
+                             THEN {'r': y.csv_row_number, 'd': y.departure_time, 'lat': y.lat, 'lon': y.lon} END
+                        IGNORE NULLS) OVER (
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
+      first_value({'r': y.csv_row_number, 'd': y.departure_time, 'lat': y.lat, 'lon': y.lon}) OVER (
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number)) AS prev
   FROM (
-    SELECT x.trip_id, x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, x.departure_time, lt.max_kph,
-      p.stop_id IS NOT NULL AS stop_found, p.stop_name, p.lat, p.lon
+    SELECT lt.tk, x.trip_id, x.csv_row_number, x.stop_sequence, x.arrival_time, x.departure_time, lt.max_kph,
+      p.stop_id IS NOT NULL AS stop_found, p.lat, p.lon
     FROM gtfs_v_stop_times x JOIN lead_trip lt ON lt.trip_id = x.trip_id
     LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = x.stop_id
   ) y
 ),
--- validateConsecutiveStops: the start stop time only moves to an end stop time whose distance and times are known;
--- nothing happens when the first stop time lacks a location or a departure, and the start sticks to the first
--- accepted end without a departure: the accepted stop times after it (stuck_before > 0) are a suffix, so the lag over
--- all accepted stop times is the lag over the ones kept.
+-- validateConsecutiveStops: an accepted end after the first stop time, while the start has not stuck.
 consecutive AS (
-  SELECT r.*, r.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(r.arrival_time, r.prev.d) AS speed_kph
+  SELECT r.*, CASE WHEN r.is_end THEN r.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(r.arrival_time, r.prev.d)
+              END AS speed_kph
   FROM (
-  SELECT q.*, gtfs_validation_distance_m(q.prev.lat, q.prev.lon, q.lat, q.lon) / 1000 AS distance_km
-  FROM (
-    SELECT a.trip_id, a.idx, a.csv_row_number, a.stop_sequence, a.stop_id, a.stop_name, a.arrival_time, a.max_kph,
-      a.lat, a.lon,
-      coalesce(sum((a.idx > 0 AND a.departure_time IS NULL)::INTEGER) OVER (
-        PARTITION BY a.trip_id ORDER BY a.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before,
-      lag({'r': a.csv_row_number, 'q': a.stop_sequence, 's': a.stop_id, 'n': a.stop_name, 'd': a.departure_time,
-           'lat': a.lat, 'lon': a.lon}) OVER (PARTITION BY a.trip_id ORDER BY a.idx) AS prev
-    FROM ls a
-    WHERE a.start_ok AND (a.idx = 0 OR (a.lat IS NOT NULL AND a.arrival_time IS NOT NULL))
-  ) q
-  WHERE q.stuck_before = 0 AND q.idx > 0
+    SELECT q.*, CASE WHEN q.is_end THEN gtfs_validation_distance_m(q.prev.lat, q.prev.lon, q.lat, q.lon) / 1000
+                END AS distance_km
+    FROM (
+      SELECT a.*, a.start_ok AND a.idx > 0 AND a.lat IS NOT NULL AND a.arrival_time IS NOT NULL
+        AND a.stuck_before = 0 AS is_end
+      FROM ls a
+    ) q
   ) r
 ),
 -- validateFarStops: distancesKm[i] is the distance from the last located stop to stop i + 1, 0 when stop i + 1 has
--- no location. cum is its prefix sum.
+-- no location. cum is its prefix sum. c_* are the consecutive notice's values when that stop time ends one.
+-- Keep cum's window as it is (by trip_id, over every stop time of the lead trips): a windowed sum adds in an order
+-- that depends on where each partition lands among the others, so another key or row set changes distanceKm's last
+-- bits.
 seg AS MATERIALIZED (
-  SELECT l.trip_id, l.idx, l.arrival_time, l.departure_time, l.stop_found, l.max_kph,
-    sum(CASE WHEN l.idx > 0 AND l.lat IS NOT NULL
-             THEN gtfs_validation_distance_m(l.plat, l.plon, l.lat, l.lon) / 1000 ELSE 0 END)
-      OVER (PARTITION BY l.trip_id ORDER BY l.idx ROWS UNBOUNDED PRECEDING) AS cum
-  FROM ls l
+  SELECT l.tk, l.idx, l.arrival_time, l.departure_time, l.stop_found, l.max_kph,
+    sum(l.term) OVER (PARTITION BY l.trip_id ORDER BY l.idx ROWS UNBOUNDED PRECEDING) AS cum,
+    l.term AS step, l.pdep, l.c_row1, l.c_row2, l.c_dep1, l.c_speed, l.c_dist
+  FROM (
+    SELECT c.tk, c.trip_id, c.idx, c.arrival_time, c.departure_time, c.stop_found, c.max_kph, c.pdep,
+      CASE WHEN c.idx > 0 AND c.lat IS NOT NULL
+           THEN gtfs_validation_distance_m(c.plat, c.plon, c.lat, c.lon) / 1000 ELSE 0 END AS term,
+      CASE WHEN c.speed_kph > c.max_kph THEN c.prev.r END AS c_row1,
+      CASE WHEN c.speed_kph > c.max_kph THEN c.csv_row_number END AS c_row2,
+      CASE WHEN c.speed_kph > c.max_kph THEN c.prev.d END AS c_dep1,
+      CASE WHEN c.speed_kph > c.max_kph THEN c.speed_kph END AS c_speed,
+      CASE WHEN c.speed_kph > c.max_kph THEN c.distance_km END AS c_dist
+    FROM consecutive c
+  ) l
 ),
 -- A pair is fast when (e.cum - s.cum) * 3600 / seconds > max_kph, and seconds >= e.arrival - s.departure
 -- (gtfs_vr_stoptimes_seconds_between), so only when e.cum - k * e.arrival > s.cum - k * s.departure,
@@ -689,54 +736,86 @@ seg AS MATERIALIZED (
 -- Only the end stop times with such an earlier start (1 mm of slack for rounding) are paired with their starts; the
 -- speed itself is then computed as before. Pairing every stop time of a trip with every earlier one took most of
 -- this rule's time.
+-- A pair (s, e) is fast only when g_e - f_s > k * b, f = cum - k * departure, g = cum - k * arrival, b = 60 when every
+-- time of the trip is on the minute (seconds then has its extra minute), else 0. When every stop time has both times
+-- and departs no earlier than it arrives, g_e - f_s is at most the sum, over the stop times after s up to e, of
+-- x = step - k * (arrival - previous departure). So a trip cannot fail when every x < -1e-6, or when it is on the
+-- minute and its positive x sum to less than k * 60 - 1e-6 (1e-6 km covers rounding). Only the other trips get the
+-- window: like Java's early exit, the far-stop pass does no work on a group that cannot fail it.
+risky AS (
+  SELECT g.tk FROM (
+    SELECT s.*, CASE WHEN s.idx > 0 THEN s.step - s.max_kph / 3600 * (s.arrival_time - s.pdep) END AS x
+    FROM seg s
+  ) g
+  GROUP BY g.tk
+  HAVING NOT (
+    coalesce(bool_and(g.arrival_time IS NOT NULL AND g.departure_time IS NOT NULL
+                      AND g.departure_time >= g.arrival_time), false)
+    AND (coalesce(max(g.x) < -1e-6, true)
+         OR (bool_and(g.arrival_time % 60 = 0 AND g.departure_time % 60 = 0)
+             AND coalesce(sum(greatest(coalesce(g.x, 0.0), 0.0)), 0.0) < max(g.max_kph) / 3600 * 60 - 1e-6)))
+),
 fast_end AS (
   SELECT b.* FROM (
-    SELECT g.*,
+    SELECT g.tk, g.idx, g.arrival_time, g.max_kph, g.cum,
       min(CASE WHEN g.departure_time IS NOT NULL THEN g.cum - g.max_kph / 3600 * g.departure_time END) OVER (
-        PARTITION BY g.trip_id ORDER BY g.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS start_bound
+        PARTITION BY g.tk ORDER BY g.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS start_bound
     FROM seg g
+    WHERE g.tk IN (SELECT r.tk FROM risky r)
   ) b
   WHERE b.arrival_time IS NOT NULL AND b.start_bound < b.cum - b.max_kph / 3600 * b.arrival_time + 1e-6
 ),
 -- The scan stops at the first event in (end ascending, start descending) order: an end stop time with an arrival
 -- whose stop is missing, a fast pair whose start stop is missing, or a fast pair more than 10 km apart (reported).
 far_event AS (
-  SELECT e.trip_id, e.idx AS end_idx, e.idx AS start_idx, false AS report, NULL::DOUBLE AS speed_kph,
+  SELECT e.tk, e.idx AS end_idx, e.idx AS start_idx, false AS report, NULL::DOUBLE AS speed_kph,
     NULL::DOUBLE AS distance_km
   FROM seg e WHERE e.arrival_time IS NOT NULL AND NOT e.stop_found
   UNION ALL
-  SELECT p.trip_id, p.end_idx, p.start_idx, p.start_found, p.speed_kph, p.distance_km
+  SELECT p.tk, p.end_idx, p.start_idx, p.start_found, p.speed_kph, p.distance_km
   FROM (
-    SELECT e.trip_id, e.idx AS end_idx, s.idx AS start_idx, s.stop_found AS start_found, e.cum - s.cum AS distance_km,
+    SELECT e.tk, e.idx AS end_idx, s.idx AS start_idx, s.stop_found AS start_found, e.cum - s.cum AS distance_km,
       (e.cum - s.cum) * 3600 / gtfs_vr_stoptimes_seconds_between(e.arrival_time, s.departure_time) AS speed_kph,
       e.max_kph
     FROM fast_end e JOIN seg s
-      ON s.trip_id = e.trip_id AND s.idx < e.idx AND (NOT s.stop_found OR e.cum - s.cum > 10.0)
+      ON s.tk = e.tk AND s.idx < e.idx AND (NOT s.stop_found OR e.cum - s.cum > 10.0)
     WHERE s.departure_time IS NOT NULL
   ) p
   WHERE p.speed_kph > p.max_kph
 ),
 far AS MATERIALIZED (
   SELECT * FROM far_event
-  QUALIFY row_number() OVER (PARTITION BY trip_id ORDER BY end_idx, start_idx DESC) = 1
+  QUALIFY row_number() OVER (PARTITION BY tk ORDER BY end_idx, start_idx DESC) = 1
 ),
--- The stop times of every trip of a group with a far-stop notice, by position.
-far_st AS (
+-- The stop times of every trip of a group with a far-stop notice (the lead trip included), by position.
+far_st AS MATERIALIZED (
   SELECT x.trip_id, x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, x.departure_time,
     (row_number() OVER (
       PARTITION BY x.trip_id ORDER BY coalesce(x.stop_sequence, 0), x.csv_row_number) - 1)::INTEGER AS idx
   FROM gtfs_v_stop_times x
-  WHERE x.trip_id IN (SELECT m.trip_id FROM far f JOIN member m ON m.lead_trip_id = f.trip_id WHERE f.report)
+  WHERE x.trip_id IN (SELECT m.trip_id FROM far f JOIN member m ON m.lead_tk = f.tk WHERE f.report)
+),
+-- The two stop times of each consecutive notice.
+fast_pair AS MATERIALIZED (
+  SELECT g.tk, g.c_speed, g.c_dist, g.c_dep1, g.c_row1, g.c_row2 FROM seg g WHERE g.c_speed IS NOT NULL
+),
+pair_st AS (
+  SELECT x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, p.stop_name
+  FROM gtfs_v_stop_times x
+  LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = x.stop_id
+  WHERE x.csv_row_number IN (SELECT c_row1 FROM fast_pair UNION ALL SELECT c_row2 FROM fast_pair)
 )
 SELECT 'fast_travel_between_consecutive_stops' AS code, gtfs_validation_notice(json_object(
   'tripCsvRowNumber', m.trip_row, 'tripId', m.trip_id, 'routeId', coalesce(m.route_id, ''),
-  'speedKph', c.speed_kph, 'distanceKm', c.distance_km,
-  'csvRowNumber1', c.prev.r, 'stopSequence1', c.prev.q, 'stopId1', c.prev.s, 'stopName1', coalesce(c.prev.n, ''),
-  'departureTime1', gtfs_validation_time_text(c.prev.d),
-  'csvRowNumber2', c.csv_row_number, 'stopSequence2', c.stop_sequence, 'stopId2', c.stop_id,
-  'stopName2', coalesce(c.stop_name, ''), 'arrivalTime2', gtfs_validation_time_text(c.arrival_time))) AS notice
-FROM consecutive c JOIN member m ON m.lead_trip_id = c.trip_id
-WHERE c.speed_kph > c.max_kph
+  'speedKph', c.c_speed, 'distanceKm', c.c_dist,
+  'csvRowNumber1', c.c_row1, 'stopSequence1', s1.stop_sequence, 'stopId1', s1.stop_id,
+  'stopName1', coalesce(s1.stop_name, ''), 'departureTime1', gtfs_validation_time_text(c.c_dep1),
+  'csvRowNumber2', c.c_row2, 'stopSequence2', s2.stop_sequence, 'stopId2', s2.stop_id,
+  'stopName2', coalesce(s2.stop_name, ''), 'arrivalTime2', gtfs_validation_time_text(s2.arrival_time))) AS notice
+FROM fast_pair c
+JOIN member m ON m.lead_tk = c.tk
+JOIN pair_st s1 ON s1.csv_row_number = c.c_row1
+JOIN pair_st s2 ON s2.csv_row_number = c.c_row2
 UNION ALL
 SELECT 'fast_travel_between_far_stops', gtfs_validation_notice(json_object(
   'tripCsvRowNumber', m.trip_row, 'tripId', m.trip_id, 'routeId', coalesce(m.route_id, ''),
@@ -746,11 +825,13 @@ SELECT 'fast_travel_between_far_stops', gtfs_validation_notice(json_object(
   'csvRowNumber2', s2.csv_row_number, 'stopSequence2', s2.stop_sequence, 'stopId2', s2.stop_id,
   'stopName2', coalesce(n2.stop_name, ''), 'arrivalTime2', gtfs_validation_time_text(coalesce(s2.arrival_time, 0))))
 FROM far f
-JOIN member m ON m.lead_trip_id = f.trip_id
+JOIN member m ON m.lead_tk = f.tk
 JOIN far_st s1 ON s1.trip_id = m.trip_id AND s1.idx = f.start_idx
 JOIN far_st s2 ON s2.trip_id = m.trip_id AND s2.idx = f.end_idx
-JOIN ls n1 ON n1.trip_id = f.trip_id AND n1.idx = f.start_idx
-JOIN ls n2 ON n2.trip_id = f.trip_id AND n2.idx = f.end_idx
+JOIN far_st l1 ON l1.trip_id = m.lead_trip_id AND l1.idx = f.start_idx
+JOIN far_st l2 ON l2.trip_id = m.lead_trip_id AND l2.idx = f.end_idx
+LEFT JOIN gtfs_vr_stoptimes_stop_latlng() n1 ON n1.stop_id = l1.stop_id
+LEFT JOIN gtfs_vr_stoptimes_stop_latlng() n2 ON n2.stop_id = l2.stop_id
 WHERE f.report;
 
 -- ------------------------------------------------------------------------------------------------------ entry point
