@@ -324,7 +324,8 @@ WITH pts AS MATERIALIZED (
          u_y * v_z - u_z * v_y AS n_x, u_z * v_x - u_x * v_z AS n_y, u_x * v_y - u_y * v_x AS n_z,
          sqrt(v_x * v_x + v_y * v_y + v_z * v_z) AS chord
   FROM seg_u
-), segs AS MATERIALIZED (
+), segs AS NOT MATERIALIZED (
+  -- Not materialized: recomputing from pts is cheaper than holding 22 columns per segment (peak memory).
   -- (m_x, m_y, m_z) and rho: a ball holding the arc, the chord's midpoint and half the chord plus the arc's distance
   -- from its chord, 1 - cos(angle / 2) <= chord^2 / 4 (plus 1e-9 for rounding). k: cell-long pieces of the chord.
   SELECT shape_id, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, v_x, v_y, v_z, n_x, n_y, n_z, chord,
@@ -349,34 +350,35 @@ WITH pts AS MATERIALIZED (
 ), seg_pieces AS (
   -- Each segment up to 50 cells long, cut into k pieces at most a cell long: the points a + (b - a) j / k on its
   -- chord, normalized, lie on its arc in order, so the arc is the union of the arcs between consecutive ones. Longer
-  -- segments are compared with every stop of their shape. The pieces carry the segment's columns.
-  SELECT *, a_x + v_x * (j::DOUBLE / k) AS p_x, a_y + v_y * (j::DOUBLE / k) AS p_y, a_z + v_z * (j::DOUBLE / k) AS p_z,
-         a_x + v_x * ((j + 1)::DOUBLE / k) AS q_x, a_y + v_y * ((j + 1)::DOUBLE / k) AS q_y,
-         a_z + v_z * ((j + 1)::DOUBLE / k) AS q_z
-  FROM (SELECT *, unnest(range(k)) AS j FROM segs WHERE chord <= 50 * gtfs_vr_shapes_cell())
+  -- segments are compared with every stop of their shape. Only the keys and the ball go through the grid (memory).
+  SELECT shape_id, i, k, m_x, m_y, m_z, rho, a_x + v_x * (j::DOUBLE / k) AS p_x, a_y + v_y * (j::DOUBLE / k) AS p_y,
+         a_z + v_z * (j::DOUBLE / k) AS p_z, a_x + v_x * ((j + 1)::DOUBLE / k) AS q_x,
+         a_y + v_y * ((j + 1)::DOUBLE / k) AS q_y, a_z + v_z * ((j + 1)::DOUBLE / k) AS q_z
+  FROM (SELECT shape_id, i, k, m_x, m_y, m_z, rho, a_x, a_y, a_z, v_x, v_y, v_z, unnest(range(k)) AS j
+        FROM segs WHERE chord <= 50 * gtfs_vr_shapes_cell())
 ), piece_ends AS (
-  SELECT * REPLACE (p_x / pn AS p_x, p_y / pn AS p_y, p_z / pn AS p_z, q_x / qn AS q_x, q_y / qn AS q_y, q_z / qn AS q_z)
+  SELECT shape_id, i, k, m_x, m_y, m_z, rho, p_x / pn AS p_x, p_y / pn AS p_y, p_z / pn AS p_z,
+         q_x / qn AS q_x, q_y / qn AS q_y, q_z / qn AS q_z
   FROM (SELECT *, sqrt(p_x * p_x + p_y * p_y + p_z * p_z) AS pn, sqrt(q_x * q_x + q_y * q_y + q_z * q_z) AS qn
         FROM seg_pieces)
 ), piece_box AS (
   -- The arc between unit vectors p and q is within 1 - cos(angle / 2) <= |q - p|^2 / 4 of their chord, so inside
   -- the box of p and q grown by that (plus 1e-9 for rounding).
-  SELECT *,
+  SELECT shape_id, i, k, m_x, m_y, m_z, rho,
          floor((least(p_x, q_x) - mg) / gtfs_vr_shapes_cell())::BIGINT AS xlo, floor((greatest(p_x, q_x) + mg) / gtfs_vr_shapes_cell())::BIGINT AS xhi,
          floor((least(p_y, q_y) - mg) / gtfs_vr_shapes_cell())::BIGINT AS ylo, floor((greatest(p_y, q_y) + mg) / gtfs_vr_shapes_cell())::BIGINT AS yhi,
          floor((least(p_z, q_z) - mg) / gtfs_vr_shapes_cell())::BIGINT AS zlo, floor((greatest(p_z, q_z) + mg) / gtfs_vr_shapes_cell())::BIGINT AS zhi
   FROM (SELECT *, ((q_x - p_x) * (q_x - p_x) + (q_y - p_y) * (q_y - p_y) + (q_z - p_z) * (q_z - p_z)) / 4.0 + 1e-9 AS mg
         FROM piece_ends)
 ), seg_cells AS (
-  SELECT shape_id, i, k, xlo, ylo, zlo, cx, cy, cz, m_x, m_y, m_z, rho, geo, a_x, a_y, a_z, b_x, b_y, b_z,
-         n_x, n_y, n_z, n2
+  SELECT shape_id, i, k, xlo, ylo, zlo, cx, cy, cz, m_x, m_y, m_z, rho
   FROM (SELECT *, unnest(range(zlo, zhi + 1)) AS cz
         FROM (SELECT *, unnest(range(ylo, yhi + 1)) AS cy
               FROM (SELECT *, unnest(range(xlo, xhi + 1)) AS cx FROM piece_box)))
 ), cell_hits AS MATERIALIZED (
   -- The segments whose ball is within maxd of the stop (with 1 m of slack): every segment within maxd. A one-piece
   -- segment and a stop share a box of cells, met once at its lowest corner.
-  SELECT pc.pair_id, pc.shape_id, pc.maxd, pc.s_x, pc.s_y, pc.s_z, sc.*
+  SELECT pc.pair_id, pc.shape_id, sc.i, sc.k
   FROM pair_cells pc
   JOIN seg_cells sc ON sc.shape_id = pc.shape_id AND sc.cx = pc.cx AND sc.cy = pc.cy AND sc.cz = pc.cz
   WHERE (pc.s_x - sc.m_x) * (pc.s_x - sc.m_x) + (pc.s_y - sc.m_y) * (pc.s_y - sc.m_y)
@@ -384,20 +386,23 @@ WITH pts AS MATERIALIZED (
         <= (sc.rho + (pc.maxd + 1.0) / 6371010.0) * (sc.rho + (pc.maxd + 1.0) / 6371010.0)
     AND (sc.k > 1 OR (sc.cx = greatest(pc.xlo, sc.xlo) AND sc.cy = greatest(pc.ylo, sc.ylo)
                       AND sc.cz = greatest(pc.zlo, sc.zlo)))
-), near AS (
-  SELECT pair_id, maxd, s_x, s_y, s_z, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, n_x, n_y, n_z, n2
-  FROM cell_hits WHERE k = 1
+), near_ids AS (
+  SELECT pair_id, shape_id, i FROM cell_hits WHERE k = 1
   UNION ALL
-  SELECT DISTINCT pair_id, maxd, s_x, s_y, s_z, i, geo, a_x, a_y, a_z, b_x, b_y, b_z, n_x, n_y, n_z, n2
-  FROM cell_hits WHERE k > 1
+  SELECT DISTINCT pair_id, shape_id, i FROM cell_hits WHERE k > 1
   UNION ALL
-  SELECT pr.pair_id, pr.maxd, pr.s_x, pr.s_y, pr.s_z, sg.i, sg.geo, sg.a_x, sg.a_y, sg.a_z, sg.b_x, sg.b_y, sg.b_z,
-         sg.n_x, sg.n_y, sg.n_z, sg.n2
+  SELECT pr.pair_id, pr.shape_id, sg.i
   FROM pairs pr JOIN segs sg ON sg.shape_id = pr.shape_id
   WHERE sg.chord > 50 * gtfs_vr_shapes_cell()
     AND (pr.s_x - sg.m_x) * (pr.s_x - sg.m_x) + (pr.s_y - sg.m_y) * (pr.s_y - sg.m_y)
           + (pr.s_z - sg.m_z) * (pr.s_z - sg.m_z)
         <= (sg.rho + (pr.maxd + 1.0) / 6371010.0) * (sg.rho + (pr.maxd + 1.0) / 6371010.0)
+), near AS (
+  SELECT pr.pair_id, pr.maxd, pr.s_x, pr.s_y, pr.s_z, sg.i, sg.geo, sg.a_x, sg.a_y, sg.a_z, sg.b_x, sg.b_y, sg.b_z,
+         sg.n_x, sg.n_y, sg.n_z, sg.n2
+  FROM near_ids ni
+  JOIN segs sg ON sg.shape_id = ni.shape_id AND sg.i = ni.i
+  JOIN pairs pr ON pr.pair_id = ni.pair_id
 ), proj AS (
   SELECT *, CASE WHEN n2 = 0 THEN 0.0 ELSE (s_x * n_x + s_y * n_y + s_z * n_z) / n2 END AS t
   FROM near
@@ -509,15 +514,16 @@ WITH pts AS MATERIALIZED (
   -- shape, so that point is the running maximum of last_idx over the steps and stops sorted by distance (steps first
   -- on ties). A window rather than an ASOF join: DuckDB 1.4.3 plans the ASOF join as a nested loop when it
   -- underestimates the stops (2.9 s on san-diego).
-  SELECT trip_row, k, shape_id, sud, s_lat, s_lon, n_pts, coalesce(cm, -1) AS cm1
-  FROM (SELECT *, max(last_idx) OVER (PARTITION BY shape_id ORDER BY v, kind
-                                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cm
-        FROM (SELECT shape_id, ud AS v, 0 AS kind, last_idx, NULL::BIGINT AS trip_row, NULL::BIGINT AS k,
-                     NULL::DOUBLE AS sud, NULL::DOUBLE AS s_lat, NULL::DOUBLE AS s_lon, NULL::BIGINT AS n_pts
-              FROM ud_steps
-              UNION ALL
-              SELECT shape_id, sud, 1, NULL::BIGINT, trip_row, k, sud, s_lat, s_lon, n_pts FROM user_stops))
-  WHERE kind = 1
+  SELECT us.trip_row, us.k, us.shape_id, us.sud, us.s_lat, us.s_lon, us.n_pts, coalesce(w.cm, -1) AS cm1
+  FROM (SELECT trip_row, k, cm
+        FROM (SELECT trip_row, k, kind, max(last_idx) OVER (PARTITION BY shape_id ORDER BY v, kind
+                                                          ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cm
+              FROM (SELECT shape_id, ud AS v, 0 AS kind, last_idx, NULL::BIGINT AS trip_row, NULL::BIGINT AS k
+                    FROM ud_steps
+                    UNION ALL
+                    SELECT shape_id, sud, 1, NULL::BIGINT, trip_row, k FROM user_stops))
+        WHERE kind = 1) w
+  JOIN user_stops us ON us.trip_row = w.trip_row AND us.k = w.k
 ), user_idx2 AS (
   SELECT *, greatest(0, coalesce(max(cm1) OVER (PARTITION BY trip_row ORDER BY k
                                                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS start_idx
