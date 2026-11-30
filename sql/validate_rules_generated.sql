@@ -14,6 +14,15 @@ CREATE OR REPLACE MACRO gtfs_vr_generated_indexed(p_file) AS (
 -- key equals the key of an earlier entity is reported against the FIRST entity holding that key (file order).
 -- Single-column keys report the new entity's key value and skip entities without one. Composite keys report
 -- CompositeKey.getDefinedKeys/getDefinedValues of the first entity: the defined key names and values joined by ','.
+-- Cost: a window over every row of stop_times and shapes took most of the time, so the window only sees rows whose
+-- key really repeats, found by exact prefilters that read each big table once (none rely on a hash being unique):
+--   single keys: GROUP BY key HAVING count(*) > 1 (small tables).
+--   stop_times: per trip, a 128-bit mask of stop_sequence mod 128 (two UBIGINT bit_or). When the mask has as many
+--     bits as the trip has rows, its stop_sequence values are all distinct; the other trips (rare: over 128 stops,
+--     or values equal mod 128) get the exact GROUP BY (trip_id, stop_sequence).
+--   shapes (hundreds of points per shape, so no mask): GROUP BY hash(key) HAVING count(*) > 1 gives the hashes of
+--     every repeated key (equal keys hash equally) plus collisions; the window then compares the real values.
+-- A prefilter CTE that is empty skips the scan that probes it.
 CREATE OR REPLACE MACRO gtfs_vr_generated_duplicate_key() AS TABLE
 WITH single_keys AS (
   SELECT 'stops.txt' AS file, 'stop_id' AS field, stop_id AS key, csv_row_number FROM gtfs_v_stops
@@ -22,11 +31,35 @@ WITH single_keys AS (
   UNION ALL SELECT 'trips.txt', 'trip_id', trip_id, csv_row_number FROM gtfs_v_trips
   UNION ALL SELECT 'calendar.txt', 'service_id', service_id, csv_row_number FROM gtfs_v_calendar
 ),
+single_repeated AS MATERIALIZED (
+  SELECT file, key FROM single_keys WHERE key IS NOT NULL GROUP BY file, key HAVING count(*) > 1
+),
 single_dups AS (
-  SELECT file, field, key, csv_row_number,
-         first_value(csv_row_number) OVER (PARTITION BY file, key ORDER BY csv_row_number) AS first_row
-  FROM single_keys
-  WHERE key IS NOT NULL
+  SELECT s.file, s.field, s.key, s.csv_row_number,
+         first_value(s.csv_row_number) OVER (PARTITION BY s.file, s.key ORDER BY s.csv_row_number) AS first_row
+  FROM single_keys s
+  SEMI JOIN single_repeated r ON r.file = s.file AND r.key = s.key
+),
+st_mask_trips AS MATERIALIZED (
+  SELECT k1
+  FROM (SELECT k1, count(*) AS n,
+               bit_or(CASE WHEN m < 64 THEN 1::UBIGINT << m END) AS lo,
+               bit_or(CASE WHEN m >= 64 THEN 1::UBIGINT << (m - 64) END) AS hi
+        FROM (SELECT coalesce(trip_id, '') AS k1, ((coalesce(stop_sequence, 0) % 128) + 128) % 128 AS m
+              FROM gtfs_v_stop_times)
+        GROUP BY k1)
+  WHERE coalesce(bit_count(lo), 0)::BIGINT + coalesce(bit_count(hi), 0)::BIGINT <> n
+),
+st_repeated AS MATERIALIZED (
+  SELECT k1, k2
+  FROM (SELECT coalesce(trip_id, '') AS k1, coalesce(stop_sequence, 0) AS k2 FROM gtfs_v_stop_times
+        WHERE coalesce(trip_id, '') IN (SELECT k1 FROM st_mask_trips))
+  GROUP BY k1, k2 HAVING count(*) > 1
+),
+sh_repeated AS MATERIALIZED (
+  SELECT h
+  FROM (SELECT hash(coalesce(shape_id, ''), coalesce(shape_pt_sequence, 0)) AS h FROM gtfs_v_shapes)
+  GROUP BY h HAVING count(*) > 1
 ),
 -- Composite keys: the entity's key values (Java getters: coalesced to the default) and whether each is defined.
 composite_keys AS (
@@ -34,12 +67,14 @@ composite_keys AS (
          coalesce(trip_id, '') AS k1, coalesce(stop_sequence, 0)::VARCHAR AS k2,
          trip_id IS NOT NULL AS has1, stop_sequence IS NOT NULL AS has2, to_json(stop_sequence) AS json2,
          csv_row_number
-  FROM gtfs_v_stop_times
+  FROM gtfs_v_stop_times c
+  SEMI JOIN st_repeated r ON r.k1 = coalesce(c.trip_id, '') AND r.k2 = coalesce(c.stop_sequence, 0)
   UNION ALL
   SELECT 'shapes.txt', 'shape_id', 'shape_pt_sequence',
          coalesce(shape_id, ''), coalesce(shape_pt_sequence, 0)::VARCHAR,
          shape_id IS NOT NULL, shape_pt_sequence IS NOT NULL, to_json(shape_pt_sequence), csv_row_number
   FROM gtfs_v_shapes
+  WHERE hash(coalesce(shape_id, ''), coalesce(shape_pt_sequence, 0)) IN (SELECT h FROM sh_repeated)
   UNION ALL
   SELECT 'calendar_dates.txt', 'service_id', 'date',
          coalesce(service_id, ''), gtfs_validation_date_text(coalesce(date, DATE '1970-01-01')),
@@ -131,7 +166,8 @@ FROM gtfs_v_trips c
 WHERE c.shape_id IS NOT NULL
   AND gtfs_validation_parsed(['shapes.txt', 'trips.txt'])
   AND gtfs_validation_has_column('trips.txt', 'shape_id')
-  AND NOT EXISTS (SELECT 1 FROM gtfs_v_shapes p WHERE p.shape_id = c.shape_id)
+  -- shapes.txt has many rows per shape_id: hash its distinct values, not every row.
+  AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT shape_id FROM gtfs_v_shapes) p WHERE p.shape_id = c.shape_id)
 UNION ALL
 -- stop_times.trip_id -> trips.trip_id
 SELECT 'foreign_key_violation',

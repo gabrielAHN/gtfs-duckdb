@@ -1,0 +1,62 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "T1,129",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 5,
+    "oldCsvRowNumber": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "08:20:00",
+    "csvRowNumber": 4,
+    "departureTime": "08:30:00",
+    "prevCsvRowNumber": 5,
+    "tripId": "T1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 5,
+    "startCsvRowNumber": 2,
+    "tripId": "T1"
+   },
+   "severity": "INFO"
+  }
+ ],
+ "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+}
