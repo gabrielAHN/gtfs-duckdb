@@ -14,13 +14,14 @@
 -- ---------------------------------------------------------------------------------------------------- shared helpers
 
 -- GtfsStopTimeTableContainer.byTripId(): the stop times of each trip sorted by stop_sequence, then by file row
--- (ColumnarEntityList.sortBySequence). idx is the 0-based position in that list, trip_size its length.
-CREATE OR REPLACE MACRO gtfs_vr_stoptimes_ordered() AS TABLE
-SELECT st.*,
-  (row_number() OVER (PARTITION BY st.trip_id ORDER BY coalesce(st.stop_sequence, 0), st.csv_row_number) - 1)::INTEGER
-    AS idx,
-  count(*) OVER (PARTITION BY st.trip_id) AS trip_size
-FROM gtfs_v_stop_times st;
+-- (ColumnarEntityList.sortBySequence). Each rule orders only the columns it reads, in one window
+-- (PARTITION BY trip_id ORDER BY coalesce(stop_sequence, 0), csv_row_number), or without sorting the file: arg_min,
+-- arg_max and list_sort by this key. Never list(... ORDER BY ...) per trip: that aggregate keeps a sort state per
+-- group, and over MTA Brooklyn bus's 58,000 trips it ran out of DuckDB-WASM's 3.1 GiB on its own; list_sort over the
+-- unordered list needs about 0.13 GiB.
+CREATE OR REPLACE MACRO gtfs_vr_stoptimes_order_key(p_sequence, p_row) AS (
+  {'q': coalesce(p_sequence, 0), 'r': p_row}
+);
 
 -- GtfsTripTableContainer.byTripId() / GtfsRouteTableContainer.byRouteId() / GtfsStopTableContainer.byStopId(): the
 -- first entity with the key wins (later duplicates are reported as duplicate_key and left out of the map).
@@ -176,27 +177,25 @@ CREATE OR REPLACE MACRO gtfs_vr_stoptimes_increasing_distance() AS TABLE
 SELECT 'decreasing_or_equal_stop_time_distance' AS code, gtfs_validation_notice(json_object(
   'tripId', trip_id, 'stopId', stop_id, 'csvRowNumber', csv_row_number,
   'shapeDistTraveled', shape_dist_traveled, 'stopSequence', stop_sequence,
-  'prevCsvRowNumber', prev_row, 'prevShapeDistTraveled', prev_dist, 'prevStopSequence', prev_sequence)) AS notice
+  'prevCsvRowNumber', prev.r, 'prevShapeDistTraveled', prev.d, 'prevStopSequence', prev.q)) AS notice
 FROM (
-  SELECT o.*,
-    lag(o.csv_row_number) OVER w AS prev_row,
-    lag(o.shape_dist_traveled) OVER w AS prev_dist,
-    lag(o.stop_sequence) OVER w AS prev_sequence
-  FROM gtfs_vr_stoptimes_ordered() o
-  WHERE o.stop_id IS NOT NULL
+  SELECT x.trip_id, x.stop_id, x.csv_row_number, x.shape_dist_traveled, x.stop_sequence,
+    lag({'r': x.csv_row_number, 'd': x.shape_dist_traveled, 'q': x.stop_sequence}) OVER (
+      PARTITION BY x.trip_id ORDER BY coalesce(x.stop_sequence, 0), x.csv_row_number) AS prev
+  FROM gtfs_v_stop_times x
+  WHERE x.stop_id IS NOT NULL
     AND gtfs_validation_parsed(['stop_times.txt'])
     AND gtfs_validation_has_column('stop_times.txt', 'stop_id')
     AND gtfs_validation_has_column('stop_times.txt', 'shape_dist_traveled')
-  WINDOW w AS (PARTITION BY o.trip_id ORDER BY o.idx)
 )
-WHERE prev_dist >= shape_dist_traveled;
+WHERE prev.d >= shape_dist_traveled;
 
--- StopTimesRecordValidator: missing_stop_times_record. Getters: absent ids are ''.
+-- StopTimesRecordValidator: missing_stop_times_record, for the only stop time of its trip. Getters: absent ids are ''.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_record() AS TABLE
 SELECT 'missing_stop_times_record' AS code, gtfs_validation_notice(json_object(
   'csvRowNumber', o.csv_row_number, 'tripId', coalesce(o.trip_id, ''),
   'locationGroupId', coalesce(o.location_group_id, ''), 'locationId', coalesce(o.location_id, ''))) AS notice
-FROM gtfs_vr_stoptimes_ordered() o
+FROM gtfs_v_stop_times o
 WHERE gtfs_validation_parsed(['stop_times.txt'])
   AND gtfs_validation_has_column('stop_times.txt', 'start_pickup_drop_off_window')
   AND gtfs_validation_has_column('stop_times.txt', 'end_pickup_drop_off_window')
@@ -204,7 +203,8 @@ WHERE gtfs_validation_parsed(['stop_times.txt'])
   AND gtfs_validation_has_column('stop_times.txt', 'drop_off_type')
   AND o.start_pickup_drop_off_window IS NOT NULL AND o.end_pickup_drop_off_window IS NOT NULL
   AND o.pickup_type = 2 AND o.drop_off_type = 2
-  AND o.trip_size = 1;
+  AND NOT EXISTS (SELECT 1 FROM gtfs_v_stop_times c
+                  WHERE c.trip_id IS NOT DISTINCT FROM o.trip_id AND c.csv_row_number <> o.csv_row_number);
 
 -- TimepointTimeValidator: missing_timepoint_value, stop_time_timepoint_without_times.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_timepoint() AS TABLE
@@ -225,58 +225,81 @@ WHERE timepoint = 1
 -- MissingTripEdgeValidator: missing_trip_edge on the first and on the last stop time of each trip (both when the trip
 -- has a single stop time).
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_trip_edge() AS TABLE
-WITH edge AS (
-  SELECT o.* FROM gtfs_vr_stoptimes_ordered() o WHERE o.idx = 0
-  UNION ALL
-  SELECT o.* FROM gtfs_vr_stoptimes_ordered() o WHERE o.idx = o.trip_size - 1
+WITH ends AS (
+  SELECT arg_min(x.e, x.k) AS first_st, arg_max(x.e, x.k) AS last_st
+  FROM (
+    SELECT s.trip_id, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number) AS k,
+      {'csv_row_number': s.csv_row_number, 'stop_sequence': s.stop_sequence, 'trip_id': s.trip_id,
+       'arrival_time': s.arrival_time, 'departure_time': s.departure_time,
+       'start_window': s.start_pickup_drop_off_window, 'end_window': s.end_pickup_drop_off_window} AS e
+    FROM gtfs_v_stop_times s
+    WHERE gtfs_validation_parsed(['stop_times.txt'])
+      -- only the trips with a stop time that could be reported
+      AND EXISTS (SELECT 1 FROM gtfs_v_stop_times c
+                  WHERE c.trip_id IS NOT DISTINCT FROM s.trip_id
+                    AND c.start_pickup_drop_off_window IS NULL AND c.end_pickup_drop_off_window IS NULL
+                    AND (c.arrival_time IS NULL OR c.departure_time IS NULL))
+  ) x
+  GROUP BY x.trip_id
+),
+edge AS (
+  SELECT unnest([first_st, last_st]) AS e FROM ends
 )
 SELECT 'missing_trip_edge' AS code, gtfs_validation_notice(json_object(
-  'csvRowNumber', e.csv_row_number, 'stopSequence', e.stop_sequence, 'tripId', e.trip_id,
+  'csvRowNumber', g.e.csv_row_number, 'stopSequence', g.e.stop_sequence, 'tripId', g.e.trip_id,
   'specifiedField', f.field)) AS notice
-FROM edge e, (VALUES ('arrival_time'), ('departure_time')) f(field)
-WHERE gtfs_validation_parsed(['stop_times.txt'])
-  AND e.start_pickup_drop_off_window IS NULL AND e.end_pickup_drop_off_window IS NULL
-  AND ((f.field = 'arrival_time' AND e.arrival_time IS NULL)
-       OR (f.field = 'departure_time' AND e.departure_time IS NULL));
+FROM edge g, (VALUES ('arrival_time'), ('departure_time')) f(field)
+WHERE g.e.start_window IS NULL AND g.e.end_window IS NULL
+  AND ((f.field = 'arrival_time' AND g.e.arrival_time IS NULL)
+       OR (f.field = 'departure_time' AND g.e.departure_time IS NULL));
 
 -- StopTimeArrivalAndDepartureTimeValidator: stop_time_with_only_arrival_or_departure_time,
 -- stop_time_with_arrival_before_previous_departure_time (against the last earlier stop time with a departure).
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure() AS TABLE
 WITH st AS (
-  SELECT o.*,
-    last_value(o.departure_time IGNORE NULLS) OVER w AS prev_departure,
-    last_value(CASE WHEN o.departure_time IS NOT NULL THEN o.csv_row_number END IGNORE NULLS) OVER w AS prev_row
-  FROM gtfs_vr_stoptimes_ordered() o
+  SELECT x.trip_id, x.csv_row_number, x.arrival_time,
+    last_value(CASE WHEN x.departure_time IS NOT NULL THEN {'d': x.departure_time, 'r': x.csv_row_number} END
+               IGNORE NULLS) OVER (
+      PARTITION BY x.trip_id ORDER BY coalesce(x.stop_sequence, 0), x.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev
+  FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['stop_times.txt'])
-  WINDOW w AS (PARTITION BY o.trip_id ORDER BY o.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
 )
 SELECT 'stop_time_with_only_arrival_or_departure_time' AS code, gtfs_validation_notice(json_object(
-  'csvRowNumber', csv_row_number, 'tripId', trip_id, 'stopSequence', stop_sequence,
-  'specifiedField', CASE WHEN arrival_time IS NOT NULL THEN 'arrival_time' ELSE 'departure_time' END)) AS notice
-FROM st WHERE (arrival_time IS NULL) <> (departure_time IS NULL)
+  'csvRowNumber', x.csv_row_number, 'tripId', x.trip_id, 'stopSequence', x.stop_sequence,
+  'specifiedField', CASE WHEN x.arrival_time IS NOT NULL THEN 'arrival_time' ELSE 'departure_time' END)) AS notice
+FROM gtfs_v_stop_times x
+WHERE gtfs_validation_parsed(['stop_times.txt']) AND (x.arrival_time IS NULL) <> (x.departure_time IS NULL)
 UNION ALL
 SELECT 'stop_time_with_arrival_before_previous_departure_time', gtfs_validation_notice(json_object(
-  'csvRowNumber', csv_row_number, 'prevCsvRowNumber', prev_row, 'tripId', trip_id,
+  'csvRowNumber', csv_row_number, 'prevCsvRowNumber', prev.r, 'tripId', trip_id,
   'arrivalTime', gtfs_validation_time_text(arrival_time),
-  'departureTime', gtfs_validation_time_text(prev_departure)))
-FROM st WHERE arrival_time < prev_departure;
+  'departureTime', gtfs_validation_time_text(prev.d)))
+FROM st WHERE arrival_time < prev.d;
 
 -- TooManyConsecutiveStopTimesWithSameTimeValidator: too_many_consecutive_stop_times_with_same_time.
 -- A fully timed stop time either continues the current run (its arrival equals the previous fully timed departure and
 -- its own departure) or starts a new run. Stop times without both times only count when a later fully timed stop time
 -- continues the run. A run is reported when it counts more than 5 stop times.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_same_time() AS TABLE
-WITH full_prev AS (
-  SELECT o.trip_id, o.idx, o.arrival_time, o.departure_time,
-    lag(o.departure_time) OVER (PARTITION BY o.trip_id ORDER BY o.idx) AS prev_departure
-  FROM gtfs_vr_stoptimes_ordered() o
-  WHERE gtfs_validation_parsed(['stop_times.txt']) AND o.arrival_time IS NOT NULL AND o.departure_time IS NOT NULL
+WITH full_prev AS MATERIALIZED (
+  SELECT x.trip_id, x.idx, x.departure_time,
+    coalesce(x.prev_departure = x.arrival_time AND x.arrival_time = x.departure_time, false) AS continues
+  FROM (
+    SELECT s.trip_id, s.arrival_time, s.departure_time,
+      row_number() OVER w AS idx,
+      last_value(CASE WHEN s.arrival_time IS NOT NULL THEN s.departure_time END IGNORE NULLS) OVER (
+        w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_departure
+    FROM gtfs_v_stop_times s
+    WHERE gtfs_validation_parsed(['stop_times.txt'])
+    WINDOW w AS (PARTITION BY s.trip_id ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number)
+  ) x
+  WHERE x.arrival_time IS NOT NULL AND x.departure_time IS NOT NULL
 ),
 runs AS (
-  SELECT f.*,
-    sum((NOT coalesce(f.prev_departure = f.arrival_time AND f.arrival_time = f.departure_time, false))::INTEGER)
-      OVER (PARTITION BY f.trip_id ORDER BY f.idx) AS run
+  SELECT f.*, sum((NOT f.continues)::INTEGER) OVER (PARTITION BY f.trip_id ORDER BY f.idx) AS run
   FROM full_prev f
+  WHERE f.trip_id IN (SELECT c.trip_id FROM full_prev c WHERE c.continues)
 )
 SELECT 'too_many_consecutive_stop_times_with_same_time' AS code, gtfs_validation_notice(json_object(
   'tripId', trip_id, 'entityCount', entity_count, 'time', gtfs_validation_time_text(run_time))) AS notice
@@ -330,14 +353,16 @@ FROM t WHERE stop_time_count = 0 AND occurrence = 1;
 -- against the first trip of its class.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_duplicate_trips() AS TABLE
 WITH st AS (
-  SELECT o.trip_id,
-    list(struct_pack(s := o.stop_id, a := coalesce(o.arrival_time, -1), d := coalesce(o.departure_time, -1))
-         ORDER BY o.idx) AS stop_key,
-    bool_and(o.stop_id IS NOT NULL) AS all_stops,
-    arg_min(o.csv_row_number, o.idx) AS first_row
-  FROM gtfs_vr_stoptimes_ordered() o
+  SELECT x.trip_id,
+    list_transform(
+      list_sort(list({'k': gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number), 's': x.stop_id,
+                      'a': coalesce(x.arrival_time, -1), 'd': coalesce(x.departure_time, -1)}), 'ASC', 'NULLS LAST'),
+      lambda e: {'s': e.s, 'a': e.a, 'd': e.d}) AS stop_key,
+    arg_min(x.csv_row_number, gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number)) AS first_row
+  FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt'])
-  GROUP BY o.trip_id
+  GROUP BY x.trip_id
+  HAVING bool_and(x.stop_id IS NOT NULL)
 ),
 t AS (
   SELECT x.trip_id, x.csv_row_number, st.first_row,
@@ -345,7 +370,6 @@ t AS (
     first_value(st.first_row) OVER w AS first_trip_row,
     row_number() OVER w AS rank_in_class
   FROM gtfs_v_trips x JOIN st ON st.trip_id = x.trip_id
-  WHERE st.all_stops
   WINDOW w AS (PARTITION BY x.service_id, st.stop_key ORDER BY x.csv_row_number)
 )
 SELECT 'duplicate_trips' AS code, gtfs_validation_notice(json_object(
@@ -447,30 +471,39 @@ WHERE types.type_count > 1;
 -- TripHeadsignValidator: trip_headsign_matches_intermediate_stop. Every stop time but the last one whose stop name
 -- equals the headsign ignoring case; circular trips (first stop_id = last stop_id) are skipped.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_trip_headsign() AS TABLE
-WITH o AS (
-  SELECT o.*,
-    first_value(o.stop_id) OVER w AS first_stop_id,
-    last_value(o.stop_id) OVER w AS last_stop_id
-  FROM gtfs_vr_stoptimes_ordered() o
-  WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'stops.txt'])
-  WINDOW w AS (PARTITION BY o.trip_id ORDER BY o.idx ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-),
-s AS (
+WITH s AS (
   SELECT x.stop_id, x.stop_name FROM gtfs_v_stops x WHERE x.stop_id IS NOT NULL
   QUALIFY row_number() OVER (PARTITION BY x.stop_id ORDER BY x.csv_row_number) = 1
+),
+cand AS MATERIALIZED (
+  SELECT t.csv_row_number AS trip_row, t.trip_id, t.trip_headsign, o.stop_id, o.stop_sequence,
+    o.csv_row_number AS st_row
+  FROM gtfs_v_trips t
+  JOIN gtfs_v_stop_times o ON o.trip_id = t.trip_id
+  JOIN s ON s.stop_id = o.stop_id
+  WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'stops.txt'])
+    AND t.trip_headsign IS NOT NULL
+    AND s.stop_name IS NOT NULL
+    AND gtfs_validation_equals_ignore_case(s.stop_name, t.trip_headsign)
+),
+-- The first and last stop times of the trips with a candidate; {'s': stop_id} keeps an absent stop_id.
+ends AS (
+  SELECT x.trip_id,
+    arg_min({'s': x.stop_id}, gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number)).s AS first_stop_id,
+    arg_max({'s': x.stop_id, 'r': x.csv_row_number}, gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number))
+      AS last_st
+  FROM gtfs_v_stop_times x
+  WHERE x.trip_id IN (SELECT c.trip_id FROM cand c)
+  GROUP BY x.trip_id
 )
 SELECT 'trip_headsign_matches_intermediate_stop' AS code, gtfs_validation_notice(json_object(
-  'csvRowNumber', t.csv_row_number, 'tripId', t.trip_id, 'tripHeadsign', t.trip_headsign,
-  'stopId1', coalesce(o.stop_id, ''), 'stopSequence', o.stop_sequence, 'stopId2', coalesce(o.last_stop_id, ''))) AS notice
-FROM gtfs_v_trips t
-JOIN o ON o.trip_id = t.trip_id
-JOIN s ON s.stop_id = o.stop_id
-WHERE t.trip_headsign IS NOT NULL
-  AND o.trip_size >= 2
-  AND o.idx < o.trip_size - 1
-  AND o.first_stop_id IS DISTINCT FROM o.last_stop_id
-  AND s.stop_name IS NOT NULL
-  AND gtfs_validation_equals_ignore_case(s.stop_name, t.trip_headsign);
+  'csvRowNumber', c.trip_row, 'tripId', c.trip_id, 'tripHeadsign', c.trip_headsign,
+  'stopId1', coalesce(c.stop_id, ''), 'stopSequence', c.stop_sequence,
+  'stopId2', coalesce(e.last_st.s, ''))) AS notice
+FROM cand c
+JOIN ends e ON e.trip_id = c.trip_id
+WHERE c.st_row <> e.last_st.r
+  AND e.first_stop_id IS DISTINCT FROM e.last_st.s;
 
 -- StopTimeTravelSpeedValidator: fast_travel_between_consecutive_stops, fast_travel_between_far_stops.
 -- Trips are grouped by (route_id, ordered stop_id/arrival/departure list, absent times as 0). Each group is validated
@@ -479,87 +512,104 @@ WHERE t.trip_headsign IS NOT NULL
 -- file appearance; a bucket iterates in insertion order). Consecutive notices
 -- carry that first trip's stop times for every trip of the group; far-stop notices carry each trip's own stop times.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_travel_speed() AS TABLE
-WITH st AS MATERIALIZED (
-  SELECT o.trip_id, o.idx, o.csv_row_number, o.stop_sequence, o.stop_id, o.arrival_time, o.departure_time
-  FROM gtfs_vr_stoptimes_ordered() o
+WITH dict AS (
+  SELECT x.trip_id, min(x.csv_row_number) AS first_row,
+    list_transform(
+      list_sort(list({'k': gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number),
+                      's': coalesce(x.stop_id, ''), 'a': coalesce(x.arrival_time, 0),
+                      'd': coalesce(x.departure_time, 0)}), 'ASC', 'NULLS LAST'),
+      lambda e: {'s': e.s, 'a': e.a, 'd': e.d}) AS stop_key
+  FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['routes.txt', 'trips.txt', 'stop_times.txt', 'stops.txt'])
-),
-dict AS (
-  SELECT st.trip_id, min(st.csv_row_number) AS first_row,
-    list(struct_pack(s := coalesce(st.stop_id, ''), a := coalesce(st.arrival_time, 0),
-                     d := coalesce(st.departure_time, 0)) ORDER BY st.idx) AS stop_key
-  FROM st GROUP BY st.trip_id
+  GROUP BY x.trip_id
 ),
 capacity AS (
   SELECT min(1::BIGINT << r.i) AS buckets FROM range(4, 40) r(i)
   WHERE (SELECT count(*) FROM dict) * 4 <= (1::BIGINT << r.i) * 3
 ),
-member AS (
-  SELECT d.trip_id, t.csv_row_number AS trip_row, t.route_id,
-    first_value(d.trip_id) OVER (
-      PARTITION BY coalesce(t.route_id, ''), d.stop_key
-      ORDER BY gtfs_vr_stoptimes_java_bucket(d.trip_id, capacity.buckets), d.first_row) AS lead_trip_id
-  FROM dict d
-  JOIN gtfs_vr_stoptimes_trip_by_id() t ON t.trip_id = d.trip_id
-  CROSS JOIN capacity
+member AS MATERIALIZED (
+  SELECT k.trip_id, k.trip_row, k.route_id,
+    first_value(k.trip_id) OVER (PARTITION BY k.route_key, k.stop_key ORDER BY k.bucket, k.first_row) AS lead_trip_id
+  FROM (
+    SELECT d.trip_id, t.csv_row_number AS trip_row, t.route_id, coalesce(t.route_id, '') AS route_key, d.stop_key,
+      gtfs_vr_stoptimes_java_bucket(d.trip_id, capacity.buckets) AS bucket, d.first_row
+    FROM dict d
+    JOIN gtfs_vr_stoptimes_trip_by_id() t ON t.trip_id = d.trip_id
+    CROSS JOIN capacity
+  ) k
 ),
 lead_trip AS (
   SELECT m.trip_id, gtfs_vr_stoptimes_max_speed_kph(r.route_type) AS max_kph
   FROM member m JOIN gtfs_vr_stoptimes_route_by_id() r ON r.route_id = m.route_id
   WHERE m.trip_id = m.lead_trip_id
 ),
+-- The stop times of the lead trips in byTripId order (idx), with their stop's location, and from the same sort:
+-- start_ok, whether the first stop time has a location and a departure (validateConsecutiveStops does nothing
+-- otherwise), and (plat, plon), the last location before each stop time, (0, 0) when none (validateFarStops: the first
+-- stop counts as located at (0, 0) when it has no location).
 ls AS MATERIALIZED (
-  SELECT st.*, lt.max_kph, p.stop_id IS NOT NULL AS stop_found, p.stop_name, p.lat, p.lon
-  FROM st JOIN lead_trip lt ON lt.trip_id = st.trip_id
-  LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = st.stop_id
+  SELECT y.*,
+    (row_number() OVER (PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) - 1)::INTEGER
+      AS idx,
+    first_value(y.lat IS NOT NULL AND y.departure_time IS NOT NULL) OVER (
+      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS start_ok,
+    coalesce(last_value(y.lat IGNORE NULLS) OVER (
+      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plat,
+    coalesce(last_value(y.lon IGNORE NULLS) OVER (
+      PARTITION BY y.trip_id ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
+      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plon
+  FROM (
+    SELECT x.trip_id, x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, x.departure_time, lt.max_kph,
+      p.stop_id IS NOT NULL AS stop_found, p.stop_name, p.lat, p.lon
+    FROM gtfs_v_stop_times x JOIN lead_trip lt ON lt.trip_id = x.trip_id
+    LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = x.stop_id
+  ) y
 ),
 -- validateConsecutiveStops: the start stop time only moves to an end stop time whose distance and times are known;
 -- nothing happens when the first stop time lacks a location or a departure, and the start sticks to the first
--- accepted end without a departure.
-accepted AS (
-  SELECT c.*,
-    coalesce(sum((c.idx > 0 AND c.departure_time IS NULL)::INTEGER) OVER (
-      PARTITION BY c.trip_id ORDER BY c.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before
-  FROM (
-    SELECT ls.*, first_value(ls.lat IS NOT NULL AND ls.departure_time IS NOT NULL) OVER (
-      PARTITION BY ls.trip_id ORDER BY ls.idx) AS start_ok
-    FROM ls
-  ) c
-  WHERE c.start_ok AND (c.idx = 0 OR (c.lat IS NOT NULL AND c.arrival_time IS NOT NULL))
-),
+-- accepted end without a departure: the accepted stop times after it (stuck_before > 0) are a suffix, so the lag over
+-- all accepted stop times is the lag over the ones kept.
 consecutive AS (
-  SELECT q.*,
-    q.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(q.arrival_time, q.departure1) AS speed_kph
+  SELECT r.*, r.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(r.arrival_time, r.prev.d) AS speed_kph
   FROM (
-    SELECT a.*,
-      lag(a.csv_row_number) OVER w AS row1, lag(a.stop_sequence) OVER w AS sequence1, lag(a.stop_id) OVER w AS stop1,
-      lag(a.stop_name) OVER w AS name1, lag(a.departure_time) OVER w AS departure1,
-      gtfs_validation_distance_m(lag(a.lat) OVER w, lag(a.lon) OVER w, a.lat, a.lon) / 1000 AS distance_km
-    FROM accepted a
-    WHERE a.stuck_before = 0
-    WINDOW w AS (PARTITION BY a.trip_id ORDER BY a.idx)
+  SELECT q.*, gtfs_validation_distance_m(q.prev.lat, q.prev.lon, q.lat, q.lon) / 1000 AS distance_km
+  FROM (
+    SELECT a.trip_id, a.idx, a.csv_row_number, a.stop_sequence, a.stop_id, a.stop_name, a.arrival_time, a.max_kph,
+      a.lat, a.lon,
+      coalesce(sum((a.idx > 0 AND a.departure_time IS NULL)::INTEGER) OVER (
+        PARTITION BY a.trip_id ORDER BY a.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before,
+      lag({'r': a.csv_row_number, 'q': a.stop_sequence, 's': a.stop_id, 'n': a.stop_name, 'd': a.departure_time,
+           'lat': a.lat, 'lon': a.lon}) OVER (PARTITION BY a.trip_id ORDER BY a.idx) AS prev
+    FROM ls a
+    WHERE a.start_ok AND (a.idx = 0 OR (a.lat IS NOT NULL AND a.arrival_time IS NOT NULL))
   ) q
-  WHERE q.idx > 0
+  WHERE q.stuck_before = 0 AND q.idx > 0
+  ) r
 ),
--- validateFarStops: distancesKm[i] is the distance from the last located stop (the first stop counting as located,
--- at (0, 0) when it has no location) to stop i + 1, 0 when stop i + 1 has no location. cum is its prefix sum.
-seg AS (
-  SELECT g.*,
-    sum(CASE WHEN g.idx > 0 AND g.clat IS NOT NULL
-             THEN gtfs_validation_distance_m(g.plat, g.plon, g.clat, g.clon) / 1000 ELSE 0 END)
-      OVER (PARTITION BY g.trip_id ORDER BY g.idx ROWS UNBOUNDED PRECEDING) AS cum
-  FROM (
-    SELECT c.*,
-      last_value(c.clat IGNORE NULLS) OVER wp AS plat,
-      last_value(c.clon IGNORE NULLS) OVER wp AS plon
-    FROM (
-      SELECT ls.*,
-        CASE WHEN ls.idx = 0 THEN coalesce(ls.lat, 0.0) ELSE ls.lat END AS clat,
-        CASE WHEN ls.idx = 0 THEN coalesce(ls.lon, 0.0) ELSE ls.lon END AS clon
-      FROM ls
-    ) c
-    WINDOW wp AS (PARTITION BY c.trip_id ORDER BY c.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
-  ) g
+-- validateFarStops: distancesKm[i] is the distance from the last located stop to stop i + 1, 0 when stop i + 1 has
+-- no location. cum is its prefix sum.
+seg AS MATERIALIZED (
+  SELECT l.trip_id, l.idx, l.arrival_time, l.departure_time, l.stop_found, l.max_kph,
+    sum(CASE WHEN l.idx > 0 AND l.lat IS NOT NULL
+             THEN gtfs_validation_distance_m(l.plat, l.plon, l.lat, l.lon) / 1000 ELSE 0 END)
+      OVER (PARTITION BY l.trip_id ORDER BY l.idx ROWS UNBOUNDED PRECEDING) AS cum
+  FROM ls l
+),
+-- A pair is fast when (e.cum - s.cum) * 3600 / seconds > max_kph, and seconds >= e.arrival - s.departure
+-- (gtfs_vr_stoptimes_seconds_between), so only when e.cum - k * e.arrival > s.cum - k * s.departure,
+-- k = max_kph / 3600.
+-- Only the end stop times with such an earlier start (1 mm of slack for rounding) are paired with their starts; the
+-- speed itself is then computed as before. Pairing every stop time of a trip with every earlier one took most of
+-- this rule's time.
+fast_end AS (
+  SELECT b.* FROM (
+    SELECT g.*,
+      min(CASE WHEN g.departure_time IS NOT NULL THEN g.cum - g.max_kph / 3600 * g.departure_time END) OVER (
+        PARTITION BY g.trip_id ORDER BY g.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS start_bound
+    FROM seg g
+  ) b
+  WHERE b.arrival_time IS NOT NULL AND b.start_bound < b.cum - b.max_kph / 3600 * b.arrival_time + 1e-6
 ),
 -- The scan stops at the first event in (end ascending, start descending) order: an end stop time with an arrival
 -- whose stop is missing, a fast pair whose start stop is missing, or a fast pair more than 10 km apart (reported).
@@ -573,21 +623,29 @@ far_event AS (
     SELECT e.trip_id, e.idx AS end_idx, s.idx AS start_idx, s.stop_found AS start_found, e.cum - s.cum AS distance_km,
       (e.cum - s.cum) * 3600 / gtfs_vr_stoptimes_seconds_between(e.arrival_time, s.departure_time) AS speed_kph,
       e.max_kph
-    FROM seg e JOIN seg s
+    FROM fast_end e JOIN seg s
       ON s.trip_id = e.trip_id AND s.idx < e.idx AND (NOT s.stop_found OR e.cum - s.cum > 10.0)
-    WHERE e.arrival_time IS NOT NULL AND s.departure_time IS NOT NULL
+    WHERE s.departure_time IS NOT NULL
   ) p
   WHERE p.speed_kph > p.max_kph
 ),
-far AS (
+far AS MATERIALIZED (
   SELECT * FROM far_event
   QUALIFY row_number() OVER (PARTITION BY trip_id ORDER BY end_idx, start_idx DESC) = 1
+),
+-- The stop times of every trip of a group with a far-stop notice, by position.
+far_st AS (
+  SELECT x.trip_id, x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, x.departure_time,
+    (row_number() OVER (
+      PARTITION BY x.trip_id ORDER BY coalesce(x.stop_sequence, 0), x.csv_row_number) - 1)::INTEGER AS idx
+  FROM gtfs_v_stop_times x
+  WHERE x.trip_id IN (SELECT m.trip_id FROM far f JOIN member m ON m.lead_trip_id = f.trip_id WHERE f.report)
 )
 SELECT 'fast_travel_between_consecutive_stops' AS code, gtfs_validation_notice(json_object(
   'tripCsvRowNumber', m.trip_row, 'tripId', m.trip_id, 'routeId', coalesce(m.route_id, ''),
   'speedKph', c.speed_kph, 'distanceKm', c.distance_km,
-  'csvRowNumber1', c.row1, 'stopSequence1', c.sequence1, 'stopId1', c.stop1, 'stopName1', coalesce(c.name1, ''),
-  'departureTime1', gtfs_validation_time_text(c.departure1),
+  'csvRowNumber1', c.prev.r, 'stopSequence1', c.prev.q, 'stopId1', c.prev.s, 'stopName1', coalesce(c.prev.n, ''),
+  'departureTime1', gtfs_validation_time_text(c.prev.d),
   'csvRowNumber2', c.csv_row_number, 'stopSequence2', c.stop_sequence, 'stopId2', c.stop_id,
   'stopName2', coalesce(c.stop_name, ''), 'arrivalTime2', gtfs_validation_time_text(c.arrival_time))) AS notice
 FROM consecutive c JOIN member m ON m.lead_trip_id = c.trip_id
@@ -602,8 +660,8 @@ SELECT 'fast_travel_between_far_stops', gtfs_validation_notice(json_object(
   'stopName2', coalesce(n2.stop_name, ''), 'arrivalTime2', gtfs_validation_time_text(coalesce(s2.arrival_time, 0))))
 FROM far f
 JOIN member m ON m.lead_trip_id = f.trip_id
-JOIN st s1 ON s1.trip_id = m.trip_id AND s1.idx = f.start_idx
-JOIN st s2 ON s2.trip_id = m.trip_id AND s2.idx = f.end_idx
+JOIN far_st s1 ON s1.trip_id = m.trip_id AND s1.idx = f.start_idx
+JOIN far_st s2 ON s2.trip_id = m.trip_id AND s2.idx = f.end_idx
 JOIN ls n1 ON n1.trip_id = f.trip_id AND n1.idx = f.start_idx
 JOIN ls n2 ON n2.trip_id = f.trip_id AND n2.idx = f.end_idx
 WHERE f.report;

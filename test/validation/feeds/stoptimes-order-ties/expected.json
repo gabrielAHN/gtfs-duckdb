@@ -1,0 +1,256 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TA,2",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 4,
+    "oldCsvRowNumber": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TB,2",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 9,
+    "oldCsvRowNumber": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TC,2",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 12,
+    "oldCsvRowNumber": 11
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TD,2",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 16,
+    "oldCsvRowNumber": 15
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TE,5",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 19,
+    "oldCsvRowNumber": 18
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "TF,5",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 23,
+    "oldCsvRowNumber": 22
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 8,
+    "csvRowNumberTripId2FirstStopTime": 10,
+    "tripId1": "TB",
+    "tripId2": "TC"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_trip_edge",
+   "notice": {
+    "csvRowNumber": 17,
+    "specifiedField": "departure_time",
+    "stopSequence": 3,
+    "tripId": "TD"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "08:05:00",
+    "csvRowNumber": 12,
+    "departureTime": "08:06:00",
+    "prevCsvRowNumber": 11,
+    "tripId": "TC"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "08:05:00",
+    "csvRowNumber": 16,
+    "departureTime": "08:06:00",
+    "prevCsvRowNumber": 15,
+    "tripId": "TD"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "08:05:00",
+    "csvRowNumber": 9,
+    "departureTime": "08:06:00",
+    "prevCsvRowNumber": 7,
+    "tripId": "TB"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 17,
+    "specifiedField": "arrival_time",
+    "stopSequence": 3,
+    "tripId": "TD"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "trip_headsign_matches_intermediate_stop",
+   "notice": {
+    "csvRowNumber": 6,
+    "stopId1": "S2",
+    "stopId2": "S3",
+    "stopSequence": 5,
+    "tripHeadsign": "Bravo",
+    "tripId": "TE"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "trip_headsign_matches_intermediate_stop",
+   "notice": {
+    "csvRowNumber": 7,
+    "stopId1": "S2",
+    "stopId2": "S3",
+    "stopSequence": 5,
+    "tripHeadsign": "Bravo",
+    "tripId": "TF"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 13,
+    "startCsvRowNumber": 10,
+    "tripId": "TC"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 17,
+    "startCsvRowNumber": 14,
+    "tripId": "TD"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 20,
+    "startCsvRowNumber": 18,
+    "tripId": "TE"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 23,
+    "startCsvRowNumber": 21,
+    "tripId": "TF"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 5,
+    "startCsvRowNumber": 2,
+    "tripId": "TA"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 9,
+    "startCsvRowNumber": 6,
+    "tripId": "TB"
+   },
+   "severity": "INFO"
+  }
+ ],
+ "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+}

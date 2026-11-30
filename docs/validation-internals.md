@@ -217,6 +217,13 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
   spatial, httpfs or other extension, no `INSTALL`/`LOAD`.
 - Must scale to a large feed: the NYC subway feed (562,944 stop_times, 5 MB of shapes) must validate in well under a
   minute. Avoid unbounded self-joins: partition by trip, shape or a coordinate grid.
+- Order stop times per trip only for the columns a rule reads, inside the rule: a window `PARTITION BY trip_id ORDER BY
+  coalesce(stop_sequence, 0), csv_row_number`, or `arg_min`/`arg_max`/`list_sort` by
+  `gtfs_vr_stoptimes_order_key(stop_sequence, csv_row_number)` with no sort at all. Never `list(... ORDER BY ...)` per
+  trip (it keeps a sort state for every trip: on the MTA Brooklyn bus feed, 58,357 trips, it alone ran out of the
+  browser's 3.1 GiB) and never a shared view of every stop_times column with a window over all of them. Restrict the
+  expensive part to the trips that can be reported (for example, travel speed pairs far stops only for the end stops
+  that some earlier departure could reach too fast).
 - Join on plain columns. An equality whose sides span three relations, such as `l2.cx = l1.cx + o.dx` over a cross
   join with `o`, is not a join key: DuckDB joins on the other conditions and filters, so a grid lookup became a
   comparison of every stop with every other one. Compute the key in a CTE first. `harness.plan()` returns the

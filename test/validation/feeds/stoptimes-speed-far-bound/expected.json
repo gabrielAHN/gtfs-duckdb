@@ -1,0 +1,184 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "08:01:50",
+    "csvRowNumber1": 5,
+    "csvRowNumber2": 6,
+    "departureTime1": "08:00:00",
+    "distanceKm": 5.559755058873851,
+    "routeId": "R1",
+    "speedKph": 181.95562010859874,
+    "stopId1": "SA",
+    "stopId2": "SB",
+    "stopName1": "Alpha",
+    "stopName2": "Bravo",
+    "stopSequence1": 1,
+    "stopSequence2": 2,
+    "tripCsvRowNumber": 3,
+    "tripId": "OVER"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "08:02:10",
+    "csvRowNumber1": 8,
+    "csvRowNumber2": 9,
+    "departureTime1": "08:00:10",
+    "distanceKm": 5.559755058873851,
+    "routeId": "R1",
+    "speedKph": 166.7926517662155,
+    "stopId1": "SA",
+    "stopId2": "SB",
+    "stopName1": "Alpha",
+    "stopName2": "Bravo",
+    "stopSequence1": 1,
+    "stopSequence2": 2,
+    "tripCsvRowNumber": 4,
+    "tripId": "ODDSEC"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "08:03:50",
+    "csvRowNumber1": 6,
+    "csvRowNumber2": 7,
+    "departureTime1": "08:01:50",
+    "distanceKm": 5.559755058874558,
+    "routeId": "R1",
+    "speedKph": 166.79265176623673,
+    "stopId1": "SB",
+    "stopId2": "SC",
+    "stopName1": "Bravo",
+    "stopName2": "Charlie",
+    "stopSequence1": 2,
+    "stopSequence2": 3,
+    "tripCsvRowNumber": 3,
+    "tripId": "OVER"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "08:04:20",
+    "csvRowNumber1": 13,
+    "csvRowNumber2": 14,
+    "departureTime1": "08:03:00",
+    "distanceKm": 5.559755058874558,
+    "routeId": "R1",
+    "speedKph": 250.18897764935508,
+    "stopId1": "SB",
+    "stopId2": "SC",
+    "stopName1": "Bravo",
+    "stopName2": "Charlie",
+    "stopSequence1": 3,
+    "stopSequence2": 4,
+    "tripCsvRowNumber": 5,
+    "tripId": "GAP"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_far_stops",
+   "notice": {
+    "arrivalTime2": "08:03:50",
+    "csvRowNumber1": 5,
+    "csvRowNumber2": 7,
+    "departureTime1": "08:00:00",
+    "distanceKm": 11.119510117748408,
+    "routeId": "R1",
+    "speedKph": 174.04450619084466,
+    "stopId1": "SA",
+    "stopId2": "SC",
+    "stopName1": "Alpha",
+    "stopName2": "Charlie",
+    "stopSequence1": 1,
+    "stopSequence2": 3,
+    "tripCsvRowNumber": 3,
+    "tripId": "OVER"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_far_stops",
+   "notice": {
+    "arrivalTime2": "08:04:20",
+    "csvRowNumber1": 11,
+    "csvRowNumber2": 14,
+    "departureTime1": "08:00:00",
+    "distanceKm": 11.119510117748408,
+    "routeId": "R1",
+    "speedKph": 153.96244778420873,
+    "stopId1": "SA",
+    "stopId2": "SC",
+    "stopName1": "Alpha",
+    "stopName2": "Charlie",
+    "stopSequence1": 1,
+    "stopSequence2": 4,
+    "tripCsvRowNumber": 5,
+    "tripId": "GAP"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_location",
+   "notice": {
+    "csvRowNumber": 5,
+    "locationType": "STOP",
+    "stopId": "SN"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+}
