@@ -493,17 +493,31 @@ WITH pts AS MATERIALIZED (
   -- stopPoints.hasUserDistance() && shapePoints.hasUserDistance(): the last stop and the last shape point.
   SELECT js.trip_row FROM job_stops js JOIN shapes s ON s.shape_id = js.shape_id
   WHERE js.k = js.n_st - 1 AND js.sud > 0 AND s.last_ud > 0
-), ud_steps AS (
-  SELECT shape_id, ud, max(idx) AS last_idx FROM pts GROUP BY shape_id, ud
-), user_idx AS (
-  -- ShapePoints.getVertexDistFromUserDist: the search starts at the previous user-distance stop's vertex, so the
-  -- vertex is the running maximum of the last point whose user distance is <= the stop's.
-  SELECT js.trip_row, js.k, js.shape_id, js.sud, js.s_lat, js.s_lon, s.n_pts, coalesce(u.last_idx, -1) AS cm1
+), user_stops AS (
+  SELECT js.trip_row, js.k, js.shape_id, js.sud, js.s_lat, js.s_lon, s.n_pts
   FROM job_stops js
   JOIN user_jobs uj ON uj.trip_row = js.trip_row
   JOIN shapes s ON s.shape_id = js.shape_id
-  ASOF LEFT JOIN ud_steps u ON u.shape_id = js.shape_id AND u.ud <= js.sud
   WHERE js.sud > 0
+), ud_steps AS (
+  SELECT shape_id, ud, max(idx) AS last_idx
+  FROM pts WHERE shape_id IN (SELECT shape_id FROM user_stops)
+  GROUP BY shape_id, ud
+), user_idx AS (
+  -- ShapePoints.getVertexDistFromUserDist: the search starts at the previous user-distance stop's vertex, so the
+  -- vertex is the running maximum of the last point whose user distance is <= the stop's. ud never decreases along a
+  -- shape, so that point is the running maximum of last_idx over the steps and stops sorted by distance (steps first
+  -- on ties). A window rather than an ASOF join: DuckDB 1.4.3 plans the ASOF join as a nested loop when it
+  -- underestimates the stops (2.9 s on san-diego).
+  SELECT trip_row, k, shape_id, sud, s_lat, s_lon, n_pts, coalesce(cm, -1) AS cm1
+  FROM (SELECT *, max(last_idx) OVER (PARTITION BY shape_id ORDER BY v, kind
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cm
+        FROM (SELECT shape_id, ud AS v, 0 AS kind, last_idx, NULL::BIGINT AS trip_row, NULL::BIGINT AS k,
+                     NULL::DOUBLE AS sud, NULL::DOUBLE AS s_lat, NULL::DOUBLE AS s_lon, NULL::BIGINT AS n_pts
+              FROM ud_steps
+              UNION ALL
+              SELECT shape_id, sud, 1, NULL::BIGINT, trip_row, k, sud, s_lat, s_lon, n_pts FROM user_stops))
+  WHERE kind = 1
 ), user_idx2 AS (
   SELECT *, greatest(0, coalesce(max(cm1) OVER (PARTITION BY trip_row ORDER BY k
                                                 ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)) AS start_idx
