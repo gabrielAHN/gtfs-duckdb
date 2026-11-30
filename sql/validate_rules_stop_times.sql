@@ -173,7 +173,34 @@ WHERE gtfs_validation_has_column('stop_times.txt', 'shape_dist_traveled')
 
 -- StopTimeIncreasingDistanceValidator: decreasing_or_equal_stop_time_distance. Stop times without stop_id are skipped;
 -- the previous stop time is the previous one with a stop_id, whether or not it has shape_dist_traveled.
+-- Only the candidate trips are windowed: those whose distances in stop order have one at or below the previous one.
+-- Each stop time is packed into one HUGEINT, (coalesce(stop_sequence, 0), csv_row_number, distance class), so
+-- list_sort orders a trip's stop times by the window's key with no sort of the file. The class (low 32 bits) keeps
+-- the order of the distances, not their exact value (floor(1000 * distance), clamped to +-2^30), so two distances in
+-- one class make a candidate too; an absent distance is 2^31 and never compared.
+CREATE OR REPLACE MACRO gtfs_vr_stoptimes_increasing_distance_entry(p_sequence, p_row, p_distance) AS (
+  coalesce(p_sequence, 0)::HUGEINT * 79228162514264337593543950336
+  + (p_row::HUGEINT + 9223372036854775808) * 4294967296
+  + CASE WHEN p_distance IS NULL THEN 2147483648
+         ELSE least(greatest(floor(p_distance * 1000), -1073741824), 1073741823)::BIGINT + 1073741824 END
+);
+
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_increasing_distance() AS TABLE
+WITH cand AS MATERIALIZED (
+  SELECT c.trip_id FROM (
+    SELECT s.trip_id,
+      list_transform(list_sort(list(gtfs_vr_stoptimes_increasing_distance_entry(
+        s.stop_sequence, s.csv_row_number, s.shape_dist_traveled))), lambda e: e & 4294967295) AS l
+    FROM gtfs_v_stop_times s
+    WHERE s.stop_id IS NOT NULL
+      AND gtfs_validation_parsed(['stop_times.txt'])
+      AND gtfs_validation_has_column('stop_times.txt', 'stop_id')
+      AND gtfs_validation_has_column('stop_times.txt', 'shape_dist_traveled')
+    GROUP BY s.trip_id
+  ) c
+  WHERE list_bool_or(list_transform(range(2, len(c.l) + 1),
+                                    lambda i: c.l[i - 1] < 2147483648 AND c.l[i] < 2147483648 AND c.l[i - 1] >= c.l[i]))
+)
 SELECT 'decreasing_or_equal_stop_time_distance' AS code, gtfs_validation_notice(json_object(
   'tripId', trip_id, 'stopId', stop_id, 'csvRowNumber', csv_row_number,
   'shapeDistTraveled', shape_dist_traveled, 'stopSequence', stop_sequence,
@@ -187,6 +214,7 @@ FROM (
     AND gtfs_validation_parsed(['stop_times.txt'])
     AND gtfs_validation_has_column('stop_times.txt', 'stop_id')
     AND gtfs_validation_has_column('stop_times.txt', 'shape_dist_traveled')
+    AND EXISTS (SELECT 1 FROM cand c WHERE c.trip_id IS NOT DISTINCT FROM x.trip_id)
 )
 WHERE prev.d >= shape_dist_traveled;
 
@@ -255,8 +283,35 @@ WHERE g.e.start_window IS NULL AND g.e.end_window IS NULL
 
 -- StopTimeArrivalAndDepartureTimeValidator: stop_time_with_only_arrival_or_departure_time,
 -- stop_time_with_arrival_before_previous_departure_time (against the last earlier stop time with a departure).
+-- Only the candidate trips are windowed: a trip with a stop time without departure, or a csv_row_number outside
+-- [0, 2^32), or whose stop times in stop order have an arrival before the previous one's departure (with every
+-- departure present, the previous stop time is the one with a departure). Each stop time is packed into one HUGEINT,
+-- (coalesce(stop_sequence, 0), csv_row_number, arrival + 2^31, departure + 2^31), 32 bits each, so list_sort orders
+-- a trip's stop times by the window's key with no sort of the file; an absent arrival is packed as the largest
+-- arrival, which is never before a departure.
+CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure_entry(p_sequence, p_row, p_arrival, p_departure) AS (
+  coalesce(p_sequence, 0)::HUGEINT * 79228162514264337593543950336
+  + CASE WHEN p_row BETWEEN 0 AND 4294967295 THEN p_row ELSE 0 END::HUGEINT * 18446744073709551616
+  + (coalesce(p_arrival, 2147483647)::HUGEINT + 2147483648) * 4294967296
+  + (coalesce(p_departure, 0)::BIGINT + 2147483648)
+);
+
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure() AS TABLE
-WITH st AS (
+WITH cand AS MATERIALIZED (
+  SELECT c.trip_id FROM (
+    SELECT s.trip_id,
+      count(s.departure_time) < count(*) OR bool_or(NOT s.csv_row_number BETWEEN 0 AND 4294967295) AS always,
+      list_sort(list(gtfs_vr_stoptimes_arrival_departure_entry(
+        s.stop_sequence, s.csv_row_number, s.arrival_time, s.departure_time))) AS l
+    FROM gtfs_v_stop_times s
+    WHERE gtfs_validation_parsed(['stop_times.txt'])
+    GROUP BY s.trip_id
+  ) c
+  WHERE c.always
+     OR list_bool_or(list_transform(range(2, len(c.l) + 1),
+                                    lambda i: ((c.l[i] >> 32) & 4294967295) < (c.l[i - 1] & 4294967295)))
+),
+st AS (
   SELECT x.trip_id, x.csv_row_number, x.arrival_time,
     last_value(CASE WHEN x.departure_time IS NOT NULL THEN {'d': x.departure_time, 'r': x.csv_row_number} END
                IGNORE NULLS) OVER (
@@ -264,6 +319,7 @@ WITH st AS (
       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev
   FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['stop_times.txt'])
+    AND EXISTS (SELECT 1 FROM cand c WHERE c.trip_id IS NOT DISTINCT FROM x.trip_id)
 )
 SELECT 'stop_time_with_only_arrival_or_departure_time' AS code, gtfs_validation_notice(json_object(
   'csvRowNumber', x.csv_row_number, 'tripId', x.trip_id, 'stopSequence', x.stop_sequence,
@@ -281,8 +337,21 @@ FROM st WHERE arrival_time < prev.d;
 -- A fully timed stop time either continues the current run (its arrival equals the previous fully timed departure and
 -- its own departure) or starts a new run. Stop times without both times only count when a later fully timed stop time
 -- continues the run. A run is reported when it counts more than 5 stop times.
+-- Only the candidate trips are windowed: a trip with a stop time without both times, or whose sorted departure times
+-- (list_sort of the unordered list, no sort of the file) have one shared by more than 5 stop times. When every stop
+-- time has both times, the stop times of a run all depart at the same time, so a reported run needs such a time.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_same_time() AS TABLE
-WITH full_prev AS MATERIALIZED (
+WITH cand AS MATERIALIZED (
+  SELECT g.trip_id FROM (
+    SELECT s.trip_id, count(s.arrival_time) < count(*) OR count(s.departure_time) < count(*) AS partial,
+      list_sort(list(s.departure_time)) AS l
+    FROM gtfs_v_stop_times s
+    WHERE gtfs_validation_parsed(['stop_times.txt'])
+    GROUP BY s.trip_id
+  ) g
+  WHERE g.partial OR list_bool_or(list_transform(range(6, len(g.l) + 1), lambda i: g.l[i] = g.l[i - 5]))
+),
+full_prev AS MATERIALIZED (
   SELECT x.trip_id, x.idx, x.departure_time,
     coalesce(x.prev_departure = x.arrival_time AND x.arrival_time = x.departure_time, false) AS continues
   FROM (
@@ -292,6 +361,7 @@ WITH full_prev AS MATERIALIZED (
         w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_departure
     FROM gtfs_v_stop_times s
     WHERE gtfs_validation_parsed(['stop_times.txt'])
+      AND EXISTS (SELECT 1 FROM cand c WHERE c.trip_id IS NOT DISTINCT FROM s.trip_id)
     WINDOW w AS (PARTITION BY s.trip_id ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number)
   ) x
   WHERE x.arrival_time IS NOT NULL AND x.departure_time IS NOT NULL
@@ -311,22 +381,22 @@ FROM (
 )
 WHERE entity_count > 5;
 
--- StopTimesTripBlockOrderValidator: unsorted_stop_times. Uses the file order of the entities.
+-- StopTimesTripBlockOrderValidator: unsorted_stop_times. Uses the file order of the entities. A trip is unsorted when
+-- a stop_sequence is at or below the one of the trip's previous stop time in the file. The file order comes from
+-- list_sort of HUGEINTs packing (csv_row_number, coalesce(stop_sequence, 0) + 2^31), with no sort of the file.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_block_order() AS TABLE
 SELECT 'unsorted_stop_times' AS code, gtfs_validation_notice(json_object(
   'tripId', trip_id, 'startCsvRowNumber', min_row, 'endCsvRowNumber', max_row)) AS notice
 FROM (
-  SELECT trip_id, count(*) AS row_count, min(csv_row_number) AS min_row, max(csv_row_number) AS max_row,
-    coalesce(bool_or(coalesce(stop_sequence, 0) <= prev_sequence), false) AS unsorted
-  FROM (
-    SELECT x.trip_id, x.csv_row_number, x.stop_sequence,
-      lag(coalesce(x.stop_sequence, 0)) OVER (PARTITION BY x.trip_id ORDER BY x.csv_row_number) AS prev_sequence
-    FROM gtfs_v_stop_times x
-    WHERE gtfs_validation_parsed(['stop_times.txt']) AND x.trip_id IS NOT NULL
-  )
-  GROUP BY trip_id
+  SELECT x.trip_id, count(*) AS row_count, min(x.csv_row_number) AS min_row, max(x.csv_row_number) AS max_row,
+    list_sort(list(x.csv_row_number::HUGEINT * 4294967296 + (coalesce(x.stop_sequence, 0)::BIGINT + 2147483648))) AS l
+  FROM gtfs_v_stop_times x
+  WHERE gtfs_validation_parsed(['stop_times.txt']) AND x.trip_id IS NOT NULL
+  GROUP BY x.trip_id
 )
-WHERE max_row - min_row + 1 > row_count OR unsorted;
+WHERE max_row - min_row + 1 > row_count
+   OR coalesce(list_bool_or(list_transform(range(2, len(l) + 1),
+                                           lambda i: (l[i] & 4294967295) <= (l[i - 1] & 4294967295))), false);
 
 -- ----------------------------------------------------------------------- file validators over trips.txt and more
 
@@ -351,8 +421,24 @@ FROM t WHERE stop_time_count = 0 AND occurrence = 1;
 -- DuplicateTripsValidator: duplicate_trips. Trips (file order) whose stop times all have a stop_id are compared on
 -- service_id and the ordered (stop_id, arrival, departure) list, an absent time counting as -1. Each trip is reported
 -- against the first trip of its class.
+-- Equal lists have the same length and the same sum of their elements' hashes, so only the trips that share
+-- (service_id, length, hash sum) with another trips.txt row build and compare their lists. Every member of a class
+-- with two rows or more is such a trip, so each compared class is complete.
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_duplicate_trips() AS TABLE
-WITH st AS (
+WITH sig AS MATERIALIZED (
+  SELECT x.trip_id, count(*) AS n,
+    sum(hash(x.stop_id, coalesce(x.arrival_time, -1), coalesce(x.departure_time, -1))) AS h
+  FROM gtfs_v_stop_times x
+  WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt'])
+  GROUP BY x.trip_id
+  HAVING bool_and(x.stop_id IS NOT NULL)
+),
+cand AS MATERIALIZED (
+  SELECT DISTINCT x.trip_id
+  FROM gtfs_v_trips x JOIN sig ON sig.trip_id = x.trip_id
+  QUALIFY count(*) OVER (PARTITION BY x.service_id, sig.n, sig.h) > 1
+),
+st AS (
   SELECT x.trip_id,
     list_transform(
       list_sort(list({'k': gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number), 's': x.stop_id,
@@ -361,6 +447,7 @@ WITH st AS (
     arg_min(x.csv_row_number, gtfs_vr_stoptimes_order_key(x.stop_sequence, x.csv_row_number)) AS first_row
   FROM gtfs_v_stop_times x
   WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt'])
+    AND x.trip_id IN (SELECT c.trip_id FROM cand c)
   GROUP BY x.trip_id
   HAVING bool_and(x.stop_id IS NOT NULL)
 ),

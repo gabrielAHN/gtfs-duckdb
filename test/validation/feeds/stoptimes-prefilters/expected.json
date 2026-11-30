@@ -1,0 +1,158 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "block_trips_with_overlapping_stop_times",
+   "notice": {
+    "blockId": "B1",
+    "csvRowNumberA": 2,
+    "csvRowNumberB": 3,
+    "intersection": "20260101",
+    "serviceIdA": "SV",
+    "serviceIdB": "SV",
+    "tripIdA": "P1",
+    "tripIdB": "P2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "decreasing_or_equal_stop_time_distance",
+   "notice": {
+    "csvRowNumber": 8,
+    "prevCsvRowNumber": 7,
+    "prevShapeDistTraveled": 1.0004,
+    "prevStopSequence": 1,
+    "shapeDistTraveled": 1.0001,
+    "stopId": "S1",
+    "stopSequence": 2,
+    "tripId": "P2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 17,
+    "csvRowNumberTripId2FirstStopTime": 21,
+    "tripId1": "P4",
+    "tripId2": "P6"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "09:00:00",
+    "csvRowNumber": 13,
+    "departureTime": "09:05:00",
+    "prevCsvRowNumber": 12,
+    "tripId": "P3"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "09:59:00",
+    "csvRowNumber": 19,
+    "departureTime": "10:00:00",
+    "prevCsvRowNumber": 17,
+    "tripId": "P4"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "09:59:00",
+    "csvRowNumber": 23,
+    "departureTime": "10:00:00",
+    "prevCsvRowNumber": 21,
+    "tripId": "P6"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 18,
+    "specifiedField": "arrival_time",
+    "stopSequence": 2,
+    "tripId": "P4"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 22,
+    "specifiedField": "arrival_time",
+    "stopSequence": 2,
+    "tripId": "P6"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 8,
+    "startCsvRowNumber": 6,
+    "tripId": "P2"
+   },
+   "severity": "INFO"
+  }
+ ],
+ "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+}

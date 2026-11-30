@@ -257,17 +257,20 @@ WITH block_trips AS (
   FROM gtfs_v_trips t
   WHERE t.block_id IS NOT NULL
     AND gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'calendar.txt', 'calendar_dates.txt'])
-), st AS (
-  SELECT s.trip_id, s.arrival_time, s.departure_time,
-    row_number() OVER (PARTITION BY s.trip_id ORDER BY s.stop_sequence, s.csv_row_number) AS rn_first,
-    row_number() OVER (PARTITION BY s.trip_id ORDER BY s.stop_sequence DESC, s.csv_row_number DESC) AS rn_last
-  FROM gtfs_v_stop_times s
-  WHERE s.trip_id IN (SELECT b.trip_id FROM block_trips b)
 ), edges AS (
-  SELECT f.trip_id, f.arrival_time AS first_arr, f.departure_time AS first_dep,
-         l.arrival_time AS last_arr, l.departure_time AS last_dep
-  FROM st f JOIN st l ON l.trip_id = f.trip_id AND l.rn_last = 1
-  WHERE f.rn_first = 1
+  -- The first stop time by (stop_sequence, csv_row_number), absent sequences last, and the last one by (stop_sequence
+  -- DESC, csv_row_number DESC), absent sequences last: arg_min/arg_max per trip, with no sort.
+  SELECT e.trip_id, e.f.a AS first_arr, e.f.d AS first_dep, e.l.a AS last_arr, e.l.d AS last_dep
+  FROM (
+    SELECT s.trip_id,
+      arg_min({'a': s.arrival_time, 'd': s.departure_time},
+              {'n': s.stop_sequence IS NULL, 'q': coalesce(s.stop_sequence, 0), 'r': s.csv_row_number}) AS f,
+      arg_max({'a': s.arrival_time, 'd': s.departure_time},
+              {'n': s.stop_sequence IS NOT NULL, 'q': coalesce(s.stop_sequence, 0), 'r': s.csv_row_number}) AS l
+    FROM gtfs_v_stop_times s
+    WHERE s.trip_id IN (SELECT b.trip_id FROM block_trips b)
+    GROUP BY s.trip_id
+  ) e
 ), intervals AS (
   SELECT b.csv_row_number, b.trip_id, b.service_id, b.block_id, e.first_arr, e.first_dep, e.last_arr, e.last_dep,
     row_number() OVER (PARTITION BY b.block_id ORDER BY e.first_arr, e.last_dep, b.csv_row_number) AS pos
