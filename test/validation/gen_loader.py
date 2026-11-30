@@ -55,6 +55,9 @@ INVALID = {
     "longitude": "invalid_float",
     "date": "invalid_date",
 }
+# gtfs_vc_wide_build_<table>() parses the trimmed value with these: the same results as PARSE's, cheaper.
+PARSE_TRIMMED = {**PARSE, "time": "gtfs_vc_wide_time", "float": "gtfs_vc_wide_double", "latitude": "gtfs_vc_wide_double",
+                 "longitude": "gtfs_vc_wide_double"}
 STRING_KINDS = {"text", "id", "url", "timezone"}
 BOUND_TEXT = {"POSITIVE": "positive ", "NON_NEGATIVE": "non-negative ", "NON_ZERO": "non-zero "}
 BOUND_TEST = {"POSITIVE": "<= 0", "NON_NEGATIVE": "< 0", "NON_ZERO": "= 0"}
@@ -109,6 +112,83 @@ def wide_table(table, cols):
     return f"CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_{table} (\n  " + ",\n  ".join(parts) + ");"
 
 
+def wide_parsers():
+    """Parsers of a trimmed value for gtfs_vc_wide_build_<table>(): same results as gtfs_vc_time / gtfs_vc_double."""
+    return (
+        "-- gtfs_vc_time of a trimmed value: the INTERVAL cast of an H:MM:SS text that matches the pattern gives the same\n"
+        "-- seconds as adding up its parts (checked for every matching text, on DuckDB v2.0 and v1.4), in less time.\n"
+        "CREATE OR REPLACE MACRO gtfs_vc_wide_time(s) AS (\n"
+        "  CASE WHEN regexp_full_match(s, '[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]') THEN epoch(TRY_CAST(s AS INTERVAL))::INTEGER END\n"
+        ");\n"
+        "-- gtfs_vc_double of a trimmed value (trimming it again changes nothing).\n"
+        "CREATE OR REPLACE MACRO gtfs_vc_wide_double(s) AS (\n"
+        "  CASE WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')\n"
+        "       THEN TRY_CAST(CASE WHEN regexp_matches(s, '[fFdD]$') THEN regexp_replace(s, '[fFdD]$', '') ELSE s END AS DOUBLE)\n"
+        "  END\n"
+        ");"
+    )
+
+
+def wide_rows():
+    """The data rows every gtfs_vc_wide_build_<table>() reads (one macro for all tables)."""
+    return (
+        "-- Data rows of the file being loaded, as gtfs_vc_data_rows() gives them, for gtfs_vc_wide_build_<table>():\n"
+        "-- csv_row_number; plain, true only when no value can have a character notice and every value is trimmed;\n"
+        "-- trimmed, true when every value is already trimmed (String.trim()); fields, the row's values, where an empty\n"
+        "-- string stands for NULL (nullif(fields[i], '') is the value). When the records are not stored\n"
+        "-- (gtfs_vc_text.records) the lines are read here directly, the way gtfs_vc_line_records() parses them\n"
+        "-- (never an 'open' line: that sets gtfs_vc_text.records). A line without a quote is only split when no value\n"
+        "-- needs trimming: no char <= ' ' next to a comma or at an end. It is plain, besides gtfs_vc_line_records'\n"
+        "-- plain lines, when its chars are all from ' ' to '~' (and CRs at its end) and no value starts or ends with a\n"
+        "-- space: then its only chars <= ' ' are spaces inside values and the CRs, which trimming removes from the last\n"
+        "-- value, so none of the four character notices applies.\n"
+        "CREATE OR REPLACE MACRO gtfs_vc_wide_rows() AS TABLE\n"
+        "WITH l AS (\n"
+        "  SELECT line_no, line, contains(line, '\"') AS q\n"
+        "  FROM gtfs_vc_lines, gtfs_vc_state s\n"
+        "  WHERE NOT (SELECT records FROM gtfs_vc_text) AND s.header_ok\n"
+        "    AND line_no > (SELECT header_rec FROM gtfs_vc_text) AND (s.fail_rec IS NULL OR line_no < s.fail_rec)\n"
+        "    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here\n"
+        "    AND line <> '' AND NOT starts_with(line, '#')\n"
+        "    AND (regexp_matches(line, '[^\\x00-\\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))\n"
+        "),\n"
+        "c AS (\n"
+        "  SELECT line_no, line, q, CASE WHEN q THEN string_split(line, '\"') END AS qp,\n"
+        "    CASE WHEN NOT regexp_matches(line, '[^\\x21-\\x7E\\r]|\\r[^\\r]') THEN true WHEN q THEN false\n"
+        "         ELSE NOT regexp_matches(line, '[^\\x20-\\x7E\\r]|\\r[^\\r]|(?:^|,) | (?:,|\\r|$)') END AS plain\n"
+        "  FROM l\n"
+        ")\n"
+        "SELECT line_no AS csv_row_number, plain, NOT q AS trimmed,\n"
+        "  -- A line whose values are each either quoted, \"...\" without a quote inside, or unquoted without a quote and\n"
+        "  -- without a char <= ' ' at an end: each value is the text between its quotes, or the unquoted text\n"
+        "  -- (gtfs_vc_token_value gives the same). Split at its quotes, the even parts are the quoted values and the odd\n"
+        "  -- ones the unquoted text around them: an odd part after a quote starts with the comma that ends that quoted\n"
+        "  -- value, and one before a quote ends with the comma before it, so their split drops that first or last value.\n"
+        "  CASE WHEN q AND regexp_full_match(line,\n"
+        "         '(?:\"[^\"]*\"|(?:[^,\"\\x00-\\x20](?:[^,\"]*[^,\"\\x00-\\x20])?)?)(?:,(?:\"[^\"]*\"|(?:[^,\"\\x00-\\x20](?:[^,\"]*[^,\"\\x00-\\x20])?)?))*')\n"
+        "       THEN flatten(list_transform(qp, lambda p, i: CASE WHEN i % 2 = 0 THEN [p]\n"
+        "              ELSE list_slice(string_split(p, ','), CASE WHEN i = 1 THEN 1 ELSE 2 END,\n"
+        "                              CASE WHEN i = len(qp) THEN -1 ELSE -2 END) END))\n"
+        "       WHEN q\n"
+        "       THEN list_transform(\n"
+        "              list_transform(regexp_extract_all(chr(10) || line, gtfs_vc_token_re()),\n"
+        "                lambda t: {'b': t[2:], 'lb': gtfs_vc_ltrim(t[2:]), 'c': starts_with(t, chr(10) || '#')}),\n"
+        "              lambda x: gtfs_vc_token_value(x.b, x.lb, x.c))\n"
+        "       -- a ws line gives [NULL] in every branch: it holds no comma, and trimming empties it\n"
+        "       WHEN plain THEN string_split(CASE WHEN contains(line, chr(13)) THEN replace(line, chr(13), '') ELSE line END,\n"
+        "                                    ',')\n"
+        "       WHEN NOT regexp_matches(line, '(?:^|,)[\\x00-\\x20]|[\\x00-\\x20](?:,|$)') THEN string_split(line, ',')\n"
+        "       ELSE list_transform(string_split(line, ','), lambda f: nullif(gtfs_vc_trim(f), '')) END AS fields\n"
+        "FROM c\n"
+        "UNION ALL\n"
+        "SELECT r.csv_row_number, r.plain, r.plain, CASE WHEN r.kind = 'ws' THEN [NULL]::VARCHAR[] ELSE r.fields END\n"
+        "FROM gtfs_vc_records r, gtfs_vc_state s\n"
+        "WHERE s.header_ok AND r.rec_no > (SELECT header_rec FROM gtfs_vc_text)\n"
+        "  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = (SELECT last_rec FROM gtfs_vc_text)))\n"
+        "  AND (s.fail_rec IS NULL OR r.rec_no < s.fail_rec);"
+    )
+
+
 def wide_build(table, cols):
     # Three levels: the raw values of the row, then the parsed ones, then the raw value of a typed column only where a
     # notice can read it. A plain row's parsed value needs no raw one (no character notice applies to it, and a value
@@ -118,19 +198,21 @@ def wide_build(table, cols):
     inner = [
         "d.csv_row_number",
         "d.plain",
-        "CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0\n"
+        "d.trimmed",
+        "CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL\n"
         "         ELSE len(d.fields) END::INTEGER AS row_length",
     ]
     for c in cols:
         name = c["name"]
         middle.append(f"r_{name}")
         if c["kind"] in PARSE:
-            middle.append(f"{PARSE[c['kind']]}({value(c)}) AS p_{name}")
+            v = f"CASE WHEN trimmed THEN r_{name} ELSE gtfs_vc_trim(r_{name}) END"
+            middle.append(f"{PARSE_TRIMMED[c['kind']]}({v}) AS p_{name}")
             outer.append(f"CASE WHEN p_{name} IS NULL OR NOT plain THEN r_{name} END AS r_{name}")
             outer.append(f"p_{name}")
         else:
             outer.append(f"r_{name}")
-        inner.append(f"d.fields[p.pos[{c['order']}]] AS r_{name}")
+        inner.append(f"nullif(d.fields[p.pos[{c['order']}]], '') AS r_{name}")
     return (
         f"-- Data rows of {table}.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else\n"
         f"-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and\n"
@@ -140,7 +222,7 @@ def wide_build(table, cols):
         f"SELECT " + ",\n  ".join(outer) + "\n"
         "FROM (\n  SELECT " + ",\n    ".join(middle) + "\n"
         "  FROM (\n    SELECT " + ",\n      ".join(inner) + "\n"
-        "    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));"
+        "    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));"
     )
 
 
@@ -262,7 +344,7 @@ def entities(table, cols):
 def blocks():
     tables = schema()
     schema_block = [wide_table(t, cols) for t, cols in tables.items()]
-    core_block = [
+    core_block = [wide_parsers(), wide_rows()] + [
         part for t, cols in tables.items() for part in (wide_build(t, cols), cell_notices(t, cols), entities(t, cols))
     ]
     return {SCHEMA: "\n".join(schema_block), CORE: "\n".join(core_block)}

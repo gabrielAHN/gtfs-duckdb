@@ -1558,6 +1558,71 @@ CREATE OR REPLACE MACRO gtfs_vc_status() AS (
 );
 
 -- LOADER-GENERATED-BEGIN (test/validation/gen_loader.py; do not edit)
+-- gtfs_vc_time of a trimmed value: the INTERVAL cast of an H:MM:SS text that matches the pattern gives the same
+-- seconds as adding up its parts (checked for every matching text, on DuckDB v2.0 and v1.4), in less time.
+CREATE OR REPLACE MACRO gtfs_vc_wide_time(s) AS (
+  CASE WHEN regexp_full_match(s, '[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]') THEN epoch(TRY_CAST(s AS INTERVAL))::INTEGER END
+);
+-- gtfs_vc_double of a trimmed value (trimming it again changes nothing).
+CREATE OR REPLACE MACRO gtfs_vc_wide_double(s) AS (
+  CASE WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')
+       THEN TRY_CAST(CASE WHEN regexp_matches(s, '[fFdD]$') THEN regexp_replace(s, '[fFdD]$', '') ELSE s END AS DOUBLE)
+  END
+);
+-- Data rows of the file being loaded, as gtfs_vc_data_rows() gives them, for gtfs_vc_wide_build_<table>():
+-- csv_row_number; plain, true only when no value can have a character notice and every value is trimmed;
+-- trimmed, true when every value is already trimmed (String.trim()); fields, the row's values, where an empty
+-- string stands for NULL (nullif(fields[i], '') is the value). When the records are not stored
+-- (gtfs_vc_text.records) the lines are read here directly, the way gtfs_vc_line_records() parses them
+-- (never an 'open' line: that sets gtfs_vc_text.records). A line without a quote is only split when no value
+-- needs trimming: no char <= ' ' next to a comma or at an end. It is plain, besides gtfs_vc_line_records'
+-- plain lines, when its chars are all from ' ' to '~' (and CRs at its end) and no value starts or ends with a
+-- space: then its only chars <= ' ' are spaces inside values and the CRs, which trimming removes from the last
+-- value, so none of the four character notices applies.
+CREATE OR REPLACE MACRO gtfs_vc_wide_rows() AS TABLE
+WITH l AS (
+  SELECT line_no, line, contains(line, '"') AS q
+  FROM gtfs_vc_lines, gtfs_vc_state s
+  WHERE NOT (SELECT records FROM gtfs_vc_text) AND s.header_ok
+    AND line_no > (SELECT header_rec FROM gtfs_vc_text) AND (s.fail_rec IS NULL OR line_no < s.fail_rec)
+    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here
+    AND line <> '' AND NOT starts_with(line, '#')
+    AND (regexp_matches(line, '[^\x00-\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))
+),
+c AS (
+  SELECT line_no, line, q, CASE WHEN q THEN string_split(line, '"') END AS qp,
+    CASE WHEN NOT regexp_matches(line, '[^\x21-\x7E\r]|\r[^\r]') THEN true WHEN q THEN false
+         ELSE NOT regexp_matches(line, '[^\x20-\x7E\r]|\r[^\r]|(?:^|,) | (?:,|\r|$)') END AS plain
+  FROM l
+)
+SELECT line_no AS csv_row_number, plain, NOT q AS trimmed,
+  -- A line whose values are each either quoted, "..." without a quote inside, or unquoted without a quote and
+  -- without a char <= ' ' at an end: each value is the text between its quotes, or the unquoted text
+  -- (gtfs_vc_token_value gives the same). Split at its quotes, the even parts are the quoted values and the odd
+  -- ones the unquoted text around them: an odd part after a quote starts with the comma that ends that quoted
+  -- value, and one before a quote ends with the comma before it, so their split drops that first or last value.
+  CASE WHEN q AND regexp_full_match(line,
+         '(?:"[^"]*"|(?:[^,"\x00-\x20](?:[^,"]*[^,"\x00-\x20])?)?)(?:,(?:"[^"]*"|(?:[^,"\x00-\x20](?:[^,"]*[^,"\x00-\x20])?)?))*')
+       THEN flatten(list_transform(qp, lambda p, i: CASE WHEN i % 2 = 0 THEN [p]
+              ELSE list_slice(string_split(p, ','), CASE WHEN i = 1 THEN 1 ELSE 2 END,
+                              CASE WHEN i = len(qp) THEN -1 ELSE -2 END) END))
+       WHEN q
+       THEN list_transform(
+              list_transform(regexp_extract_all(chr(10) || line, gtfs_vc_token_re()),
+                lambda t: {'b': t[2:], 'lb': gtfs_vc_ltrim(t[2:]), 'c': starts_with(t, chr(10) || '#')}),
+              lambda x: gtfs_vc_token_value(x.b, x.lb, x.c))
+       -- a ws line gives [NULL] in every branch: it holds no comma, and trimming empties it
+       WHEN plain THEN string_split(CASE WHEN contains(line, chr(13)) THEN replace(line, chr(13), '') ELSE line END,
+                                    ',')
+       WHEN NOT regexp_matches(line, '(?:^|,)[\x00-\x20]|[\x00-\x20](?:,|$)') THEN string_split(line, ',')
+       ELSE list_transform(string_split(line, ','), lambda f: nullif(gtfs_vc_trim(f), '')) END AS fields
+FROM c
+UNION ALL
+SELECT r.csv_row_number, r.plain, r.plain, CASE WHEN r.kind = 'ws' THEN [NULL]::VARCHAR[] ELSE r.fields END
+FROM gtfs_vc_records r, gtfs_vc_state s
+WHERE s.header_ok AND r.rec_no > (SELECT header_rec FROM gtfs_vc_text)
+  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = (SELECT last_rec FROM gtfs_vc_text)))
+  AND (s.fail_rec IS NULL OR r.rec_no < s.fail_rec);
 -- Data rows of stops.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -1597,43 +1662,44 @@ FROM (
     r_tts_stop_name,
     r_stop_desc,
     r_stop_lat,
-    gtfs_vc_double(CASE WHEN plain THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END) AS p_stop_lat,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END) AS p_stop_lat,
     r_stop_lon,
-    gtfs_vc_double(CASE WHEN plain THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END) AS p_stop_lon,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END) AS p_stop_lon,
     r_zone_id,
     r_stop_url,
     r_location_type,
-    gtfs_vc_int(CASE WHEN plain THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
     r_parent_station,
     r_stop_timezone,
     r_wheelchair_boarding,
-    gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
     r_level_id,
     r_platform_code,
     r_stop_access,
-    gtfs_vc_int(CASE WHEN plain THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
+    gtfs_vc_int(CASE WHEN trimmed THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_stop_id,
-      d.fields[p.pos[2]] AS r_stop_code,
-      d.fields[p.pos[3]] AS r_stop_name,
-      d.fields[p.pos[4]] AS r_tts_stop_name,
-      d.fields[p.pos[5]] AS r_stop_desc,
-      d.fields[p.pos[6]] AS r_stop_lat,
-      d.fields[p.pos[7]] AS r_stop_lon,
-      d.fields[p.pos[8]] AS r_zone_id,
-      d.fields[p.pos[9]] AS r_stop_url,
-      d.fields[p.pos[10]] AS r_location_type,
-      d.fields[p.pos[11]] AS r_parent_station,
-      d.fields[p.pos[12]] AS r_stop_timezone,
-      d.fields[p.pos[13]] AS r_wheelchair_boarding,
-      d.fields[p.pos[14]] AS r_level_id,
-      d.fields[p.pos[15]] AS r_platform_code,
-      d.fields[p.pos[16]] AS r_stop_access
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_stop_id,
+      nullif(d.fields[p.pos[2]], '') AS r_stop_code,
+      nullif(d.fields[p.pos[3]], '') AS r_stop_name,
+      nullif(d.fields[p.pos[4]], '') AS r_tts_stop_name,
+      nullif(d.fields[p.pos[5]], '') AS r_stop_desc,
+      nullif(d.fields[p.pos[6]], '') AS r_stop_lat,
+      nullif(d.fields[p.pos[7]], '') AS r_stop_lon,
+      nullif(d.fields[p.pos[8]], '') AS r_zone_id,
+      nullif(d.fields[p.pos[9]], '') AS r_stop_url,
+      nullif(d.fields[p.pos[10]], '') AS r_location_type,
+      nullif(d.fields[p.pos[11]], '') AS r_parent_station,
+      nullif(d.fields[p.pos[12]], '') AS r_stop_timezone,
+      nullif(d.fields[p.pos[13]], '') AS r_wheelchair_boarding,
+      nullif(d.fields[p.pos[14]], '') AS r_level_id,
+      nullif(d.fields[p.pos[15]], '') AS r_platform_code,
+      nullif(d.fields[p.pos[16]], '') AS r_stop_access
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of stops.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -2027,39 +2093,40 @@ FROM (
     r_from_stop_id,
     r_to_stop_id,
     r_pathway_mode,
-    gtfs_vc_int(CASE WHEN plain THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
     r_is_bidirectional,
-    gtfs_vc_int(CASE WHEN plain THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
     r_length,
-    gtfs_vc_double(CASE WHEN plain THEN r_length ELSE gtfs_vc_trim(r_length) END) AS p_length,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_length ELSE gtfs_vc_trim(r_length) END) AS p_length,
     r_traversal_time,
-    gtfs_vc_int(CASE WHEN plain THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
     r_stair_count,
-    gtfs_vc_int(CASE WHEN plain THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
     r_max_slope,
-    gtfs_vc_double(CASE WHEN plain THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS p_max_slope,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS p_max_slope,
     r_min_width,
-    gtfs_vc_double(CASE WHEN plain THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END) AS p_min_width,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END) AS p_min_width,
     r_signposted_as,
     r_reversed_signposted_as
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_pathway_id,
-      d.fields[p.pos[2]] AS r_from_stop_id,
-      d.fields[p.pos[3]] AS r_to_stop_id,
-      d.fields[p.pos[4]] AS r_pathway_mode,
-      d.fields[p.pos[5]] AS r_is_bidirectional,
-      d.fields[p.pos[6]] AS r_length,
-      d.fields[p.pos[7]] AS r_traversal_time,
-      d.fields[p.pos[8]] AS r_stair_count,
-      d.fields[p.pos[9]] AS r_max_slope,
-      d.fields[p.pos[10]] AS r_min_width,
-      d.fields[p.pos[11]] AS r_signposted_as,
-      d.fields[p.pos[12]] AS r_reversed_signposted_as
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_pathway_id,
+      nullif(d.fields[p.pos[2]], '') AS r_from_stop_id,
+      nullif(d.fields[p.pos[3]], '') AS r_to_stop_id,
+      nullif(d.fields[p.pos[4]], '') AS r_pathway_mode,
+      nullif(d.fields[p.pos[5]], '') AS r_is_bidirectional,
+      nullif(d.fields[p.pos[6]], '') AS r_length,
+      nullif(d.fields[p.pos[7]], '') AS r_traversal_time,
+      nullif(d.fields[p.pos[8]], '') AS r_stair_count,
+      nullif(d.fields[p.pos[9]], '') AS r_max_slope,
+      nullif(d.fields[p.pos[10]], '') AS r_min_width,
+      nullif(d.fields[p.pos[11]], '') AS r_signposted_as,
+      nullif(d.fields[p.pos[12]], '') AS r_reversed_signposted_as
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of pathways.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -2413,41 +2480,42 @@ FROM (
     r_route_long_name,
     r_route_desc,
     r_route_type,
-    gtfs_vc_int(CASE WHEN plain THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
     r_route_url,
     r_route_color,
-    gtfs_vc_color(CASE WHEN plain THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS p_route_color,
+    gtfs_vc_color(CASE WHEN trimmed THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS p_route_color,
     r_route_text_color,
-    gtfs_vc_color(CASE WHEN plain THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS p_route_text_color,
+    gtfs_vc_color(CASE WHEN trimmed THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS p_route_text_color,
     r_route_sort_order,
-    gtfs_vc_int(CASE WHEN plain THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
     r_continuous_pickup,
-    gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
     r_continuous_drop_off,
-    gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
     r_network_id,
     r_cemv_support,
-    gtfs_vc_int(CASE WHEN plain THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
+    gtfs_vc_int(CASE WHEN trimmed THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_route_id,
-      d.fields[p.pos[2]] AS r_agency_id,
-      d.fields[p.pos[3]] AS r_route_short_name,
-      d.fields[p.pos[4]] AS r_route_long_name,
-      d.fields[p.pos[5]] AS r_route_desc,
-      d.fields[p.pos[6]] AS r_route_type,
-      d.fields[p.pos[7]] AS r_route_url,
-      d.fields[p.pos[8]] AS r_route_color,
-      d.fields[p.pos[9]] AS r_route_text_color,
-      d.fields[p.pos[10]] AS r_route_sort_order,
-      d.fields[p.pos[11]] AS r_continuous_pickup,
-      d.fields[p.pos[12]] AS r_continuous_drop_off,
-      d.fields[p.pos[13]] AS r_network_id,
-      d.fields[p.pos[14]] AS r_cemv_support
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_route_id,
+      nullif(d.fields[p.pos[2]], '') AS r_agency_id,
+      nullif(d.fields[p.pos[3]], '') AS r_route_short_name,
+      nullif(d.fields[p.pos[4]], '') AS r_route_long_name,
+      nullif(d.fields[p.pos[5]], '') AS r_route_desc,
+      nullif(d.fields[p.pos[6]], '') AS r_route_type,
+      nullif(d.fields[p.pos[7]], '') AS r_route_url,
+      nullif(d.fields[p.pos[8]], '') AS r_route_color,
+      nullif(d.fields[p.pos[9]], '') AS r_route_text_color,
+      nullif(d.fields[p.pos[10]], '') AS r_route_sort_order,
+      nullif(d.fields[p.pos[11]], '') AS r_continuous_pickup,
+      nullif(d.fields[p.pos[12]], '') AS r_continuous_drop_off,
+      nullif(d.fields[p.pos[13]], '') AS r_network_id,
+      nullif(d.fields[p.pos[14]], '') AS r_cemv_support
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of routes.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -2816,38 +2884,39 @@ FROM (
     r_trip_headsign,
     r_trip_short_name,
     r_direction_id,
-    gtfs_vc_int(CASE WHEN plain THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
     r_block_id,
     r_shape_id,
     r_wheelchair_accessible,
-    gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
     r_bikes_allowed,
-    gtfs_vc_int(CASE WHEN plain THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
     r_cars_allowed,
-    gtfs_vc_int(CASE WHEN plain THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
     r_safe_duration_factor,
-    gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS p_safe_duration_factor,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS p_safe_duration_factor,
     r_safe_duration_offset,
-    gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END) AS p_safe_duration_offset
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END) AS p_safe_duration_offset
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_trip_id,
-      d.fields[p.pos[2]] AS r_route_id,
-      d.fields[p.pos[3]] AS r_service_id,
-      d.fields[p.pos[4]] AS r_trip_headsign,
-      d.fields[p.pos[5]] AS r_trip_short_name,
-      d.fields[p.pos[6]] AS r_direction_id,
-      d.fields[p.pos[7]] AS r_block_id,
-      d.fields[p.pos[8]] AS r_shape_id,
-      d.fields[p.pos[9]] AS r_wheelchair_accessible,
-      d.fields[p.pos[10]] AS r_bikes_allowed,
-      d.fields[p.pos[11]] AS r_cars_allowed,
-      d.fields[p.pos[12]] AS r_safe_duration_factor,
-      d.fields[p.pos[13]] AS r_safe_duration_offset
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_trip_id,
+      nullif(d.fields[p.pos[2]], '') AS r_route_id,
+      nullif(d.fields[p.pos[3]], '') AS r_service_id,
+      nullif(d.fields[p.pos[4]], '') AS r_trip_headsign,
+      nullif(d.fields[p.pos[5]], '') AS r_trip_short_name,
+      nullif(d.fields[p.pos[6]], '') AS r_direction_id,
+      nullif(d.fields[p.pos[7]], '') AS r_block_id,
+      nullif(d.fields[p.pos[8]], '') AS r_shape_id,
+      nullif(d.fields[p.pos[9]], '') AS r_wheelchair_accessible,
+      nullif(d.fields[p.pos[10]], '') AS r_bikes_allowed,
+      nullif(d.fields[p.pos[11]], '') AS r_cars_allowed,
+      nullif(d.fields[p.pos[12]], '') AS r_safe_duration_factor,
+      nullif(d.fields[p.pos[13]], '') AS r_safe_duration_offset
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of trips.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -3211,57 +3280,58 @@ FROM (
     row_length,
     r_trip_id,
     r_arrival_time,
-    gtfs_vc_time(CASE WHEN plain THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END) AS p_arrival_time,
+    gtfs_vc_wide_time(CASE WHEN trimmed THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END) AS p_arrival_time,
     r_departure_time,
-    gtfs_vc_time(CASE WHEN plain THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END) AS p_departure_time,
+    gtfs_vc_wide_time(CASE WHEN trimmed THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END) AS p_departure_time,
     r_stop_id,
     r_location_group_id,
     r_location_id,
     r_stop_sequence,
-    gtfs_vc_int(CASE WHEN plain THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
     r_stop_headsign,
     r_start_pickup_drop_off_window,
-    gtfs_vc_time(CASE WHEN plain THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS p_start_pickup_drop_off_window,
+    gtfs_vc_wide_time(CASE WHEN trimmed THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS p_start_pickup_drop_off_window,
     r_end_pickup_drop_off_window,
-    gtfs_vc_time(CASE WHEN plain THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS p_end_pickup_drop_off_window,
+    gtfs_vc_wide_time(CASE WHEN trimmed THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS p_end_pickup_drop_off_window,
     r_pickup_type,
-    gtfs_vc_int(CASE WHEN plain THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
     r_drop_off_type,
-    gtfs_vc_int(CASE WHEN plain THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
     r_continuous_pickup,
-    gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
     r_continuous_drop_off,
-    gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
     r_shape_dist_traveled,
-    gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled,
     r_timepoint,
-    gtfs_vc_int(CASE WHEN plain THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
     r_pickup_booking_rule_id,
     r_drop_off_booking_rule_id
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_trip_id,
-      d.fields[p.pos[2]] AS r_arrival_time,
-      d.fields[p.pos[3]] AS r_departure_time,
-      d.fields[p.pos[4]] AS r_stop_id,
-      d.fields[p.pos[5]] AS r_location_group_id,
-      d.fields[p.pos[6]] AS r_location_id,
-      d.fields[p.pos[7]] AS r_stop_sequence,
-      d.fields[p.pos[8]] AS r_stop_headsign,
-      d.fields[p.pos[9]] AS r_start_pickup_drop_off_window,
-      d.fields[p.pos[10]] AS r_end_pickup_drop_off_window,
-      d.fields[p.pos[11]] AS r_pickup_type,
-      d.fields[p.pos[12]] AS r_drop_off_type,
-      d.fields[p.pos[13]] AS r_continuous_pickup,
-      d.fields[p.pos[14]] AS r_continuous_drop_off,
-      d.fields[p.pos[15]] AS r_shape_dist_traveled,
-      d.fields[p.pos[16]] AS r_timepoint,
-      d.fields[p.pos[17]] AS r_pickup_booking_rule_id,
-      d.fields[p.pos[18]] AS r_drop_off_booking_rule_id
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_trip_id,
+      nullif(d.fields[p.pos[2]], '') AS r_arrival_time,
+      nullif(d.fields[p.pos[3]], '') AS r_departure_time,
+      nullif(d.fields[p.pos[4]], '') AS r_stop_id,
+      nullif(d.fields[p.pos[5]], '') AS r_location_group_id,
+      nullif(d.fields[p.pos[6]], '') AS r_location_id,
+      nullif(d.fields[p.pos[7]], '') AS r_stop_sequence,
+      nullif(d.fields[p.pos[8]], '') AS r_stop_headsign,
+      nullif(d.fields[p.pos[9]], '') AS r_start_pickup_drop_off_window,
+      nullif(d.fields[p.pos[10]], '') AS r_end_pickup_drop_off_window,
+      nullif(d.fields[p.pos[11]], '') AS r_pickup_type,
+      nullif(d.fields[p.pos[12]], '') AS r_drop_off_type,
+      nullif(d.fields[p.pos[13]], '') AS r_continuous_pickup,
+      nullif(d.fields[p.pos[14]], '') AS r_continuous_drop_off,
+      nullif(d.fields[p.pos[15]], '') AS r_shape_dist_traveled,
+      nullif(d.fields[p.pos[16]], '') AS r_timepoint,
+      nullif(d.fields[p.pos[17]], '') AS r_pickup_booking_rule_id,
+      nullif(d.fields[p.pos[18]], '') AS r_drop_off_booking_rule_id
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of stop_times.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -3720,24 +3790,25 @@ FROM (
     row_length,
     r_shape_id,
     r_shape_pt_lat,
-    gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END) AS p_shape_pt_lat,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END) AS p_shape_pt_lat,
     r_shape_pt_lon,
-    gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS p_shape_pt_lon,
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS p_shape_pt_lon,
     r_shape_pt_sequence,
-    gtfs_vc_int(CASE WHEN plain THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
     r_shape_dist_traveled,
-    gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled
+    gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_shape_id,
-      d.fields[p.pos[2]] AS r_shape_pt_lat,
-      d.fields[p.pos[3]] AS r_shape_pt_lon,
-      d.fields[p.pos[4]] AS r_shape_pt_sequence,
-      d.fields[p.pos[5]] AS r_shape_dist_traveled
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_shape_id,
+      nullif(d.fields[p.pos[2]], '') AS r_shape_pt_lat,
+      nullif(d.fields[p.pos[3]], '') AS r_shape_pt_lon,
+      nullif(d.fields[p.pos[4]], '') AS r_shape_pt_sequence,
+      nullif(d.fields[p.pos[5]], '') AS r_shape_dist_traveled
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of shapes.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -3933,39 +4004,40 @@ FROM (
     row_length,
     r_service_id,
     r_monday,
-    gtfs_vc_int(CASE WHEN plain THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
     r_tuesday,
-    gtfs_vc_int(CASE WHEN plain THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
     r_wednesday,
-    gtfs_vc_int(CASE WHEN plain THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
     r_thursday,
-    gtfs_vc_int(CASE WHEN plain THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
     r_friday,
-    gtfs_vc_int(CASE WHEN plain THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
     r_saturday,
-    gtfs_vc_int(CASE WHEN plain THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
     r_sunday,
-    gtfs_vc_int(CASE WHEN plain THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
+    gtfs_vc_int(CASE WHEN trimmed THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
     r_start_date,
-    gtfs_vc_date(CASE WHEN plain THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS p_start_date,
+    gtfs_vc_date(CASE WHEN trimmed THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS p_start_date,
     r_end_date,
-    gtfs_vc_date(CASE WHEN plain THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END) AS p_end_date
+    gtfs_vc_date(CASE WHEN trimmed THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END) AS p_end_date
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_service_id,
-      d.fields[p.pos[2]] AS r_monday,
-      d.fields[p.pos[3]] AS r_tuesday,
-      d.fields[p.pos[4]] AS r_wednesday,
-      d.fields[p.pos[5]] AS r_thursday,
-      d.fields[p.pos[6]] AS r_friday,
-      d.fields[p.pos[7]] AS r_saturday,
-      d.fields[p.pos[8]] AS r_sunday,
-      d.fields[p.pos[9]] AS r_start_date,
-      d.fields[p.pos[10]] AS r_end_date
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_service_id,
+      nullif(d.fields[p.pos[2]], '') AS r_monday,
+      nullif(d.fields[p.pos[3]], '') AS r_tuesday,
+      nullif(d.fields[p.pos[4]], '') AS r_wednesday,
+      nullif(d.fields[p.pos[5]], '') AS r_thursday,
+      nullif(d.fields[p.pos[6]], '') AS r_friday,
+      nullif(d.fields[p.pos[7]], '') AS r_saturday,
+      nullif(d.fields[p.pos[8]], '') AS r_sunday,
+      nullif(d.fields[p.pos[9]], '') AS r_start_date,
+      nullif(d.fields[p.pos[10]], '') AS r_end_date
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of calendar.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
@@ -4297,18 +4369,19 @@ FROM (
     row_length,
     r_service_id,
     r_date,
-    gtfs_vc_date(CASE WHEN plain THEN r_date ELSE gtfs_vc_trim(r_date) END) AS p_date,
+    gtfs_vc_date(CASE WHEN trimmed THEN r_date ELSE gtfs_vc_trim(r_date) END) AS p_date,
     r_exception_type,
-    gtfs_vc_int(CASE WHEN plain THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
+    gtfs_vc_int(CASE WHEN trimmed THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
   FROM (
     SELECT d.csv_row_number,
       d.plain,
-      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+      d.trimmed,
+      CASE WHEN len(d.fields) = 1 AND nullif(d.fields[1], '') IS NULL THEN 0 WHEN len(d.fields) = s.header_n THEN NULL
          ELSE len(d.fields) END::INTEGER AS row_length,
-      d.fields[p.pos[1]] AS r_service_id,
-      d.fields[p.pos[2]] AS r_date,
-      d.fields[p.pos[3]] AS r_exception_type
-    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+      nullif(d.fields[p.pos[1]], '') AS r_service_id,
+      nullif(d.fields[p.pos[2]], '') AS r_date,
+      nullif(d.fields[p.pos[3]], '') AS r_exception_type
+    FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of calendar_dates.txt, in rows of the header's length
 -- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
 -- check then reads only those.
