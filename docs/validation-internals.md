@@ -72,6 +72,15 @@ emulates both: on v2.0 it wraps the statements, and the queries a test runs afte
 - Nothing written is freed before the end: a `DELETE`, `DROP`, `TRUNCATE` or `CREATE OR REPLACE` keeps the old rows'
   memory until the commit, so the PRAGMA's peak memory is everything the loader wrote.
 
+`gtfs_validate_sql(directory[, date])` returns the same statements, one row each (`step`, `section`, `file`, `sql`), so
+that clients can run each in its own transaction ([validation.md](validation.md#running-the-statements-one-by-one)).
+Both come from one builder in `src/gtfs_extension.cpp`, `ValidateSections`, which checks the arguments and returns the
+sections with their placeholders replaced: the PRAGMA joins the sections with line breaks, unchanged, and the table
+function splits each section with DuckDB's parser, keeping each statement from its first token to its semicolon (found
+by DuckDB's tokenizer, since a path in a quoted literal can hold `;`, `--` or a line break). So a statement must never
+rely on one before it in the same transaction, and a section must end with a complete statement.
+`test/test_validate_sql.py` checks that running the rows one by one leaves the PRAGMA's notices and summary.
+
 ## Tables
 
 All are TEMP tables, recreated empty by `validate_schema.sql` on every run.

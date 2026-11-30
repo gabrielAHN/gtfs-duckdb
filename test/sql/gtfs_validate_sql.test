@@ -1,0 +1,86 @@
+# name: test/sql/gtfs_validate_sql.test
+# description: gtfs_validate_sql(directory[, date]) returns PRAGMA gtfs_validate's statements, one row each.
+# group: [sql]
+
+# Data-free: '.' is the runner's working directory, which holds none of the GTFS files, so every file is missing.
+# test/test_validate_sql.py runs the statements on real feeds.
+
+require gtfs
+
+query TT
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM gtfs_validate_sql('.'));
+----
+step	BIGINT
+section	VARCHAR
+file	VARCHAR
+sql	VARCHAR
+
+query TT
+SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM gtfs_validate_sql('.', '2026-11-24'));
+----
+step	BIGINT
+section	VARCHAR
+file	VARCHAR
+sql	VARCHAR
+
+query IIII
+SELECT min(step) = 1, max(step) = count(*), count(DISTINCT step) = count(*), bool_and(sql LIKE '%;') FROM gtfs_validate_sql('.');
+----
+true	true	true	true
+
+query TT
+SELECT arg_min(section, step), arg_max(section, step) FROM gtfs_validate_sql('.');
+----
+schema	finish
+
+query II
+SELECT count(*) FILTER (WHERE section = 'load'), count(*) FILTER (WHERE (file IS NULL) <> (section IN ('schema', 'begin', 'finish'))) FROM gtfs_validate_sql('.');
+----
+0	0
+
+query T
+SELECT string_agg(file, ',' ORDER BY first_step) FROM (SELECT file, min(step) AS first_step FROM gtfs_validate_sql('.') WHERE section = 'missing' GROUP BY file);
+----
+stops.txt,pathways.txt,routes.txt,trips.txt,stop_times.txt,shapes.txt,calendar.txt,calendar_dates.txt
+
+query I
+SELECT count(*) > 0 FROM gtfs_validate_sql('.', '2026-11-24') WHERE section = 'begin' AND contains(sql, 'DATE ''2026-11-24''');
+----
+true
+
+query I
+SELECT count(*) > 0 FROM gtfs_validate_sql('.', NULL) WHERE section = 'begin' AND contains(sql, 'current_date');
+----
+true
+
+statement error
+SELECT * FROM gtfs_validate_sql(NULL);
+----
+gtfs_validate_sql: the directory must not be NULL
+
+statement error
+SELECT * FROM gtfs_validate_sql(NULL, '2026-11-24');
+----
+gtfs_validate_sql: the directory must not be NULL
+
+statement error
+SELECT * FROM gtfs_validate_sql('.', '24/11/2026');
+----
+gtfs_validate_sql: the date must be YYYY-MM-DD, got 24/11/2026
+
+statement error
+SELECT * FROM gtfs_validate_sql('feed[1]');
+----
+gtfs_validate_sql: feed[1] has *, ? or [, which DuckDB reads as a file pattern
+
+statement error
+SELECT * FROM gtfs_validate_sql('/nonexistent/gtfs-validate-sql');
+----
+gtfs_validate_sql: /nonexistent/gtfs-validate-sql is not a directory
+
+# The PRAGMA keeps its own messages.
+
+statement error
+PRAGMA gtfs_validate('/nonexistent/gtfs-validate-sql');
+----
+gtfs_validate: /nonexistent/gtfs-validate-sql is not a directory
