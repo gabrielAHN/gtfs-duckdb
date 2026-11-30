@@ -2,7 +2,9 @@
 
 #include "gtfs_extension.hpp"
 #include "gtfs_sql.hpp"
+#include "duckdb/function/function_set.hpp"
 #include "duckdb/function/pragma_function.hpp"
+#include "duckdb/function/table_function.hpp"
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/statement/create_statement.hpp"
 #include "duckdb/parser/parsed_data/create_macro_info.hpp"
@@ -207,25 +209,41 @@ static bool IsIsoDate(const string &text) {
 	return true;
 }
 
-static string ValidateDataset(ClientContext &context, const FunctionParameters &parameters) {
-	if (parameters.values[0].IsNull()) {
-		throw InvalidInputException("gtfs_validate: the directory must not be NULL");
+// One section of the statements PRAGMA gtfs_validate runs: its kind (schema, begin, load, missing or finish), the file
+// of a load or missing section (empty otherwise) and its SQL, placeholders replaced. gtfs_validate_sql returns one row
+// per statement in the same shape.
+struct GtfsValidateSection {
+	GtfsValidateSection(string kind_p, string file_p, string sql_p)
+	    : kind(std::move(kind_p)), file(std::move(file_p)), sql(std::move(sql_p)) {
 	}
-	auto directory = StringValue::Get(parameters.values[0]);
-	if (parameters.values.size() > 2) {
-		throw InvalidInputException("gtfs_validate takes a directory and an optional date (YYYY-MM-DD)");
+
+	string kind;
+	string file;
+	string sql;
+};
+
+// The sections PRAGMA gtfs_validate and gtfs_validate_sql run for the same arguments, in order. `function` names the
+// caller in error messages.
+static vector<GtfsValidateSection> ValidateSections(ClientContext &context, const string &function,
+                                                    const vector<Value> &values) {
+	if (values[0].IsNull()) {
+		throw InvalidInputException("%s: the directory must not be NULL", function);
+	}
+	auto directory = StringValue::Get(values[0]);
+	if (values.size() > 2) {
+		throw InvalidInputException("%s takes a directory and an optional date (YYYY-MM-DD)", function);
 	}
 	string date = "current_date";
-	if (parameters.values.size() == 2 && !parameters.values[1].IsNull()) {
-		auto text = StringValue::Get(parameters.values[1]);
+	if (values.size() == 2 && !values[1].IsNull()) {
+		auto text = StringValue::Get(values[1]);
 		if (!IsIsoDate(text)) {
-			throw InvalidInputException("gtfs_validate: the date must be YYYY-MM-DD, got %s", text);
+			throw InvalidInputException("%s: the date must be YYYY-MM-DD, got %s", function, text);
 		}
 		date = "DATE " + QuoteLiteral(text);
 	}
 	// read_blob reads a path with *, ? or [ as a glob pattern, which can match another directory's files instead.
 	if (directory.find_first_of("*?[") != string::npos) {
-		throw InvalidInputException("gtfs_validate: %s has *, ? or [, which DuckDB reads as a file pattern", directory);
+		throw InvalidInputException("%s: %s has *, ? or [, which DuckDB reads as a file pattern", function, directory);
 	}
 	auto &fs = FileSystem::GetFileSystem(context);
 	vector<string> paths;
@@ -240,13 +258,14 @@ static string ValidateDataset(ClientContext &context, const FunctionParameters &
 	// A typo or a file path would otherwise validate as a feed with every file missing. Only checked when no file was
 	// found, so file systems that serve files without directories (DuckDB-WASM registered files) still work.
 	if (!any_present && !directory.empty() && !fs.DirectoryExists(directory)) {
-		throw InvalidInputException("gtfs_validate: %s is not a directory", directory);
+		throw InvalidInputException("%s: %s is not a directory", function, directory);
 	}
 	// Fixed placeholders first; the user-supplied directory and paths last, so their text is never rescanned. The
 	// sections keep placeholders out of comments (test_validation.py checks), so a newline in a path stays in a string.
+	vector<GtfsValidateSection> sections;
 	auto begin = StringUtil::Replace(GTFS_VALIDATE_BEGIN_SQL, "{{DATE}}", date);
-	string result = string(GTFS_VALIDATE_SCHEMA_SQL) + "\n" +
-	                StringUtil::Replace(begin, "{{DIRECTORY}}", QuoteLiteral(directory)) + "\n";
+	sections.emplace_back("schema", string(), GTFS_VALIDATE_SCHEMA_SQL);
+	sections.emplace_back("begin", string(), StringUtil::Replace(begin, "{{DIRECTORY}}", QuoteLiteral(directory)));
 	for (idx_t i = 0; i < paths.size(); i++) {
 		auto &file = GTFS_VALIDATED_FILES[i];
 		auto name = string(file.table) + ".txt";
@@ -256,9 +275,133 @@ static string ValidateDataset(ClientContext &context, const FunctionParameters &
 		section = StringUtil::Replace(section, "{{FILE}}", QuoteLiteral(name));
 		section = StringUtil::Replace(section, "{{REQUIRED}}", file.required ? "true" : "false");
 		section = StringUtil::Replace(section, "{{PATH}}", QuoteLiteral(path));
-		result += section + "\n";
+		sections.emplace_back(present[i] ? "load" : "missing", name, section);
 	}
-	return result + GTFS_VALIDATE_FINISH_SQL;
+	sections.emplace_back("finish", string(), GTFS_VALIDATE_FINISH_SQL);
+	return sections;
+}
+
+static string ValidateDataset(ClientContext &context, const FunctionParameters &parameters) {
+	auto sections = ValidateSections(context, "gtfs_validate", parameters.values);
+	string result;
+	for (idx_t i = 0; i < sections.size(); i++) {
+		result += i == 0 ? sections[i].sql : "\n" + sections[i].sql;
+	}
+	return result;
+}
+
+// One parsed statement's text, from its first token to its semicolon. Depending on the DuckDB version, the parser's
+// text of a statement starts with the comments before it, and stops before its semicolon or runs on over the comments
+// after it. The tokenizer finds where the statement starts and ends, since a path can hold ';', '--' or a line break.
+static string StatementText(const string &query) {
+	optional_idx first;
+	optional_idx last;
+	for (auto &token : Parser::Tokenize(query)) {
+		if (token.type == SimplifiedTokenType::SIMPLIFIED_TOKEN_COMMENT) {
+			continue;
+		}
+		if (!first.IsValid()) {
+			first = token.start;
+		}
+		last = token.start;
+	}
+	if (!first.IsValid()) {
+		throw InternalException("gtfs_validate_sql: a parsed statement has no token");
+	}
+	if (query[last.GetIndex()] == ';') {
+		return query.substr(first.GetIndex(), last.GetIndex() + 1 - first.GetIndex());
+	}
+	// DuckDB 1.4 ends the text of each statement but the last right before its semicolon.
+	return query.substr(first.GetIndex()) + ";";
+}
+
+struct GtfsValidateSqlData : public TableFunctionData {
+	vector<GtfsValidateSection> statements;
+
+	unique_ptr<FunctionData> Copy() const override {
+		auto result = make_uniq<GtfsValidateSqlData>();
+		result->statements = statements;
+		return std::move(result);
+	}
+
+	bool Equals(const FunctionData &other_p) const override {
+		auto &other = other_p.Cast<GtfsValidateSqlData>();
+		if (other.statements.size() != statements.size()) {
+			return false;
+		}
+		for (idx_t i = 0; i < statements.size(); i++) {
+			auto &a = statements[i];
+			auto &b = other.statements[i];
+			if (a.kind != b.kind || a.file != b.file || a.sql != b.sql) {
+				return false;
+			}
+		}
+		return true;
+	}
+};
+
+struct GtfsValidateSqlState : public GlobalTableFunctionState {
+	idx_t next = 0;
+};
+
+// gtfs_validate_sql(directory[, date]): the statements PRAGMA gtfs_validate runs with the same arguments, one row each,
+// so that a client can run each in its own transaction. The checks and the statements are done here, once per query.
+// DuckDB 1.4 passes the column names as strings and DuckDB 2.0 as Identifiers: NAME is deduced from
+// table_function_bind_t.
+template <class NAME>
+static unique_ptr<FunctionData> ValidateSqlBind(ClientContext &context, TableFunctionBindInput &input,
+                                                vector<LogicalType> &return_types, vector<NAME> &names) {
+	auto result = make_uniq<GtfsValidateSqlData>();
+	for (auto &section : ValidateSections(context, "gtfs_validate_sql", input.inputs)) {
+		auto parser = CreateParser<Parser>(0);
+		parser.ParseQuery(section.sql);
+		for (auto &statement : parser.statements) {
+			result->statements.emplace_back(section.kind, section.file, StatementText(statement->query));
+		}
+	}
+	names.emplace_back("step");
+	return_types.emplace_back(LogicalType::BIGINT);
+	names.emplace_back("section");
+	return_types.emplace_back(LogicalType::VARCHAR);
+	names.emplace_back("file");
+	return_types.emplace_back(LogicalType::VARCHAR);
+	names.emplace_back("sql");
+	return_types.emplace_back(LogicalType::VARCHAR);
+	return std::move(result);
+}
+
+static unique_ptr<GlobalTableFunctionState> ValidateSqlInit(ClientContext &, TableFunctionInitInput &) {
+	return make_uniq<GtfsValidateSqlState>();
+}
+
+// DuckDB 2.0 appends each value to its output vector, which also sizes the chunk. DuckDB 1.4 writes each value at its
+// row, then the chunk's cardinality is set.
+template <class CHUNK>
+static auto WriteRow(CHUNK &out, idx_t, const vector<Value> &values, int) -> decltype(out.data[0].Append(values[0])) {
+	for (idx_t i = 0; i < values.size(); i++) {
+		out.data[i].Append(values[i]);
+	}
+}
+
+template <class CHUNK>
+static void WriteRow(CHUNK &output, idx_t row, const vector<Value> &values, ...) {
+	for (idx_t i = 0; i < values.size(); i++) {
+		output.data[i].SetValue(row, values[i]);
+	}
+	output.SetCardinality(row + 1);
+}
+
+static void ValidateSqlScan(ClientContext &, TableFunctionInput &input, DataChunk &output) {
+	auto &statements = input.bind_data->Cast<GtfsValidateSqlData>().statements;
+	auto &state = input.global_state->Cast<GtfsValidateSqlState>();
+	for (idx_t row = 0; row < STANDARD_VECTOR_SIZE && state.next < statements.size(); row++) {
+		auto &statement = statements[state.next];
+		state.next++;
+		auto file = statement.file.empty() ? Value(LogicalType::VARCHAR) : Value(statement.file);
+		WriteRow(output, row,
+		         {Value::BIGINT(NumericCast<int64_t>(state.next)), Value(statement.kind), file, Value(statement.sql)},
+		         0);
+	}
 }
 
 static void LoadInternal(ExtensionLoader &loader) {
@@ -290,6 +433,12 @@ static void LoadInternal(ExtensionLoader &loader) {
 	loader.RegisterFunction(PragmaFunction::PragmaCall("gtfs_import", ImportDataset, {LogicalType::VARCHAR}));
 	loader.RegisterFunction(
 	    PragmaFunction::PragmaCall("gtfs_validate", ValidateDataset, {LogicalType::VARCHAR}, LogicalType::VARCHAR));
+	TableFunctionSet validate_sql("gtfs_validate_sql");
+	validate_sql.AddFunction(
+	    TableFunction("gtfs_validate_sql", {LogicalType::VARCHAR}, ValidateSqlScan, ValidateSqlBind, ValidateSqlInit));
+	validate_sql.AddFunction(TableFunction("gtfs_validate_sql", {LogicalType::VARCHAR, LogicalType::VARCHAR},
+	                                       ValidateSqlScan, ValidateSqlBind, ValidateSqlInit));
+	loader.RegisterFunction(validate_sql);
 	for (auto sql : {GTFS_LOAD_SQL, GTFS_INIT_SQL, GTFS_REROUTE_SQL, GTFS_SONIFY_SQL, GTFS_VALIDATE_COMMON_SQL,
 	                 GTFS_VALIDATE_REGISTRY_SQL, GTFS_VALIDATE_CORE_SQL, GTFS_VALIDATE_RULES_STOPS_SQL,
 	                 GTFS_VALIDATE_RULES_STOP_TIMES_SQL, GTFS_VALIDATE_RULES_ROUTES_CALENDAR_SQL,
