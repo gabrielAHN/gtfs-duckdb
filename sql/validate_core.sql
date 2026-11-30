@@ -774,9 +774,11 @@ SELECT r.csv_row_number, CASE WHEN r.kind = 'ws' THEN [NULL]::VARCHAR[] ELSE r.f
   CASE WHEN r.kind = 'ws' OR (len(r.fields) = 1 AND r.fields[1] IS NULL) THEN false
        ELSE len(r.fields) = s.header_n END AS length_ok,
   r.plain
-FROM gtfs_vc_all_records() r, gtfs_vc_state s, gtfs_vc_text t
-WHERE s.header_ok AND r.rec_no > t.header_rec
-  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = t.last_rec))
+FROM gtfs_vc_all_records() r, gtfs_vc_state s
+-- Scalar subqueries, not a join with gtfs_vc_text: `r.rec_no > t.header_rec` as a join condition plans an inequality
+-- join that reorders the rows, and the stop_times rules then run slower over the shuffled entities.
+WHERE s.header_ok AND r.rec_no > (SELECT header_rec FROM gtfs_vc_text)
+  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = (SELECT last_rec FROM gtfs_vc_text)))
   AND (s.fail_rec IS NULL OR r.rec_no < s.fail_rec);
 
 -- ---------------------------------------------------------------- field parsers (RowParser, Gtfs* types)
