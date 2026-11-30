@@ -7,9 +7,10 @@
 Input: gtfs_vc_schema() in sql/validate_core.sql (per schema column: order, kind, Java type, level, bounds) and the
 gtfs_v_<table> columns in sql/validate_schema.sql.
 Output, between the LOADER-GENERATED-BEGIN and LOADER-GENERATED-END lines:
-  sql/validate_schema.sql  gtfs_vc_wide_<table>: one row per data row of the header's length, with the raw value
-                           r_<column> of each schema column (NULL when the header lacks it) and, for typed kinds, the
-                           value p_<column> Java parses
+  sql/validate_schema.sql  gtfs_vc_wide_<table>: one row per data row, with row_length (NULL when the row has the
+                           header's length), the raw value r_<column> of each schema column (NULL when the header lacks
+                           it) and, for typed kinds, the value p_<column> Java parses; a typed column keeps its raw value
+                           only where a notice can read it (the row is not plain, or the value does not parse)
   sql/validate_core.sql    gtfs_vc_wide_build_<table>(), gtfs_vc_cell_notices_<table>(), gtfs_vc_entities_<table>()
 The checks are RowParser's and DefaultFieldValidator's, one column at a time (docs/validation-internals.md).
 """
@@ -100,7 +101,7 @@ def value(c):
 
 
 def wide_table(table, cols):
-    parts = ["csv_row_number BIGINT", "plain BOOLEAN"]
+    parts = ["csv_row_number BIGINT", "plain BOOLEAN", "row_length INTEGER"]
     for c in cols:
         parts.append(f"r_{c['name']} VARCHAR")
         if c["kind"] in PARSE:
@@ -109,20 +110,37 @@ def wide_table(table, cols):
 
 
 def wide_build(table, cols):
-    outer = ["csv_row_number", "plain"]
-    inner = ["d.csv_row_number", "d.plain"]
+    # Three levels: the raw values of the row, then the parsed ones, then the raw value of a typed column only where a
+    # notice can read it. A plain row's parsed value needs no raw one (no character notice applies to it, and a value
+    # that parses has no invalid_<type> notice), and NULL takes less memory than the text.
+    outer = ["csv_row_number", "plain", "row_length"]
+    middle = ["csv_row_number", "plain", "row_length"]
+    inner = [
+        "d.csv_row_number",
+        "d.plain",
+        "CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0\n"
+        "         ELSE len(d.fields) END::INTEGER AS row_length",
+    ]
     for c in cols:
-        outer.append(f"r_{c['name']}")
+        name = c["name"]
+        middle.append(f"r_{name}")
         if c["kind"] in PARSE:
-            outer.append(f"{PARSE[c['kind']]}({value(c)}) AS p_{c['name']}")
-        inner.append(f"d.fields[p.pos[{c['order']}]] AS r_{c['name']}")
+            middle.append(f"{PARSE[c['kind']]}({value(c)}) AS p_{name}")
+            outer.append(f"CASE WHEN p_{name} IS NULL OR NOT plain THEN r_{name} END AS r_{name}")
+            outer.append(f"p_{name}")
+        else:
+            outer.append(f"r_{name}")
+        inner.append(f"d.fields[p.pos[{c['order']}]] AS r_{name}")
     return (
-        f"-- Data rows of {table}.txt with the header's length: the raw value of each schema column (the header's column\n"
-        f"-- of that name, NULL without one) and the value Java parses from the trimmed one.\n"
+        f"-- Data rows of {table}.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else\n"
+        f"-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and\n"
+        f"-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not\n"
+        f"-- plain or the value does not parse: no notice reads it otherwise.\n"
         f"CREATE OR REPLACE MACRO gtfs_vc_wide_build_{table}() AS TABLE\n"
         f"SELECT " + ",\n  ".join(outer) + "\n"
-        "FROM (\n  SELECT " + ",\n    ".join(inner) + "\n"
-        "  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p\n  WHERE d.length_ok);"
+        "FROM (\n  SELECT " + ",\n    ".join(middle) + "\n"
+        "  FROM (\n    SELECT " + ",\n      ".join(inner) + "\n"
+        "    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));"
     )
 
 
@@ -132,7 +150,8 @@ def checks(table, c):
     out = []
     if c["level"] in ("REQUIRED", "RECOMMENDED"):
         code = "missing_required_field" if c["level"] == "REQUIRED" else "missing_recommended_field"
-        out.append((f"{raw} IS NULL", code, ""))
+        # A typed column's raw value is NULL too where its parsed value stands for it (gtfs_vc_wide_build_<table>).
+        out.append((f"{raw} IS NULL AND {p} IS NULL" if kind in PARSE else f"{raw} IS NULL", code, ""))
     # A plain row has only chars from '!' to '~': none of these four notices can apply to it.
     out.append((f"NOT plain AND contains({raw}, chr(65533))", "invalid_character", f", 'fieldValue', {raw}"))
     out.append(
@@ -210,12 +229,13 @@ def cell_notices(table, cols):
         for cond, code, notice in all_checks
     ]
     return (
-        f"-- RowParser / DefaultFieldValidator notices of the values of {table}.txt (fieldValue: raw for the character\n"
-        f"-- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.\n"
+        f"-- RowParser / DefaultFieldValidator notices of the values of {table}.txt, in rows of the header's length\n"
+        f"-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each\n"
+        f"-- check then reads only those.\n"
         f"CREATE OR REPLACE MACRO gtfs_vc_cell_notices_{table}() AS TABLE\n"
-        f"WITH w AS MATERIALIZED (\n  SELECT * FROM gtfs_vc_wide_{table}\n  WHERE "
+        f"WITH w AS MATERIALIZED (\n  SELECT * FROM gtfs_vc_wide_{table}\n  WHERE row_length IS NULL AND (\n    "
         + "\n    OR ".join(f"({cond})" for cond, _, _ in all_checks)
-        + "\n),\n"
+        + ")\n),\n"
         "n AS (\n" + "\n  UNION ALL\n".join(branches) + "\n)\n"
         "SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err\n"
         "FROM n JOIN gtfs_validation_rules() r USING (code);"
@@ -234,7 +254,8 @@ def entities(table, cols):
         f"-- Entities of {table}.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).\n"
         f"CREATE OR REPLACE MACRO gtfs_vc_entities_{table}() AS TABLE\n"
         "SELECT " + ",\n  ".join(out) + f"\nFROM gtfs_vc_wide_{table} w\n"
-        "WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);"
+        "WHERE w.row_length IS NULL\n"
+        "  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);"
     )
 
 

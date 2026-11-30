@@ -3,17 +3,20 @@
 --
 -- The loader is a port of MobilityData's CsvFileLoader, CsvFile (univocity CsvParser), RowParser,
 -- DefaultTableHeaderValidator and DefaultFieldValidator. validate_load.sql runs it per file:
---   gtfs_vc_text     decoded text, the invalid_line_ending row and whether a quoted value spans lines
+--   gtfs_vc_text     the decoded text (only while the whole-text parser needs it), the invalid_line_ending row,
+--                    whether a quoted value spans lines, whether the records are stored, and the header record
 --   gtfs_vc_lines    its lines: one split of the text; everything after runs per line, in parallel
 --   gtfs_vc_records  CSV records (gtfs_vc_line_records, or gtfs_vc_parse_records over the whole text when a quoted
 --                    value spans lines), univocity semantics as the oracle's settings give them:
 --                    ',' delimiter, '"' quote and escape, LF line separator, '#' comments, empty and whitespace-only
---                    lines skipped, values trimmed of chars <= ' ' outside quotes
+--                    lines skipped, values trimmed of chars <= ' ' outside quotes. Stored only when the whole-text
+--                    parser or gtfs_vc_failure needs them; otherwise gtfs_vc_all_records() parses the lines as it reads
+--                    them
 --   gtfs_vc_header / gtfs_vc_state   header and header notices; gtfs_vc_pos   each schema column's header position
---   gtfs_vc_wide_<table>  one row per data row of the header's length: raw and typed value of each schema column
---                    (generated per table by test/validation/gen_loader.py, like gtfs_vc_cell_notices_<table> and
---                    gtfs_vc_entities_<table>)
---   gtfs_vc_notices  row notices (gtfs_vc_row_length_notices, gtfs_vc_cell_notices_<table>), a row with an ERROR
+--   gtfs_vc_wide_<table>  one row per data row: its length when it is not the header's, raw and typed value of each
+--                    schema column (generated per table by test/validation/gen_loader.py, like
+--                    gtfs_vc_cell_notices_<table> and gtfs_vc_entities_<table>)
+--   gtfs_vc_notices  row notices (gtfs_vc_row_length_notice, gtfs_vc_cell_notices_<table>), a row with an ERROR
 --                    notice is not an entity
 --   gtfs_v_<table>   entities (gtfs_vc_entities_<table>)
 
@@ -569,7 +572,8 @@ CREATE OR REPLACE MACRO gtfs_vc_token_value(body, lb, is_comment) AS (
 -- line with one is tokenized with gtfs_vc_token_re as the whole text would be. Both give gtfs_vc_parse_records'
 -- records unless a quoted value runs past the end of its line: kind 'open' marks such a line, and validate_load.sql
 -- then parses the whole text instead. plain: the line has only chars from '!' to '~' (and CRs at its end), so no
--- value needs trimming or can have a character notice.
+-- value needs trimming or can have a character notice. Usually never stored: gtfs_vc_all_records() reads it from
+-- the lines (see gtfs_vc_text.records).
 CREATE OR REPLACE MACRO gtfs_vc_line_records() AS TABLE
 WITH l AS (
   SELECT line_no, line, NOT regexp_matches(line, '[^\x21-\x7E\r]|\r[^\r]') AS plain,
@@ -595,6 +599,15 @@ SELECT line_no AS rec_no, line_no AS csv_row_number, kind, fields,
   CASE WHEN strlen(line) > 4096 THEN list_max(list_transform(fields, lambda f: length(f))) END AS max_len,
   plain
 FROM r;
+
+-- The file's records: gtfs_vc_records when validate_load.sql stored them (gtfs_vc_text.records: a quoted value spans
+-- lines, or a line is long enough to hold a value over 4096 chars or more than 512 values, which gtfs_vc_failure
+-- reads), else gtfs_vc_line_records() straight from the lines, without storing them. A false condition here skips the
+-- line parse.
+CREATE OR REPLACE MACRO gtfs_vc_all_records() AS TABLE
+SELECT * FROM gtfs_vc_records
+UNION ALL
+SELECT * FROM gtfs_vc_line_records() WHERE NOT (SELECT records FROM gtfs_vc_text);
 
 -- Records of the whole text (gtfs_vc_text.text), for a file where a quoted value runs past the end of its line
 -- (gtfs_vc_text.multiline): one token stream over the whole text, values grouped by record.
@@ -633,10 +646,23 @@ SELECT rec_no, csv_row_number, kind, fields, list_max(list_transform(fields, lam
 FROM slow;
 
 -- The header record: the first record that is not empty or a comment (a whitespace-only one gives one empty name).
-CREATE OR REPLACE MACRO gtfs_vc_header_record() AS TABLE
+-- From the lines, only the first line that is neither empty nor a comment is parsed: no line is open there, so it is
+-- that record.
+CREATE OR REPLACE MACRO gtfs_vc_find_header_record() AS TABLE
 SELECT rec_no, csv_row_number,
   CASE WHEN kind = 'ws' THEN [''] ELSE list_transform(fields, lambda f: coalesce(gtfs_vc_trim(f), '')) END AS names
-FROM gtfs_vc_records WHERE kind IN ('ws', 'row') ORDER BY rec_no LIMIT 1;
+FROM (
+  SELECT * FROM gtfs_vc_records
+  UNION ALL
+  SELECT * FROM gtfs_vc_line_records()
+  WHERE NOT (SELECT records FROM gtfs_vc_text)
+    AND rec_no = (SELECT min(line_no) FROM gtfs_vc_lines WHERE line <> '' AND NOT starts_with(line, '#'))
+)
+WHERE kind IN ('ws', 'row') ORDER BY rec_no LIMIT 1;
+-- The header record validate_load.sql found (gtfs_vc_find_header_record), no row for an empty file.
+CREATE OR REPLACE MACRO gtfs_vc_header_record() AS TABLE
+SELECT header_rec AS rec_no, header_row AS csv_row_number, header_names AS names
+FROM gtfs_vc_text WHERE header_rec IS NOT NULL;
 
 -- univocity TextParsingException (csv_parsing_failed): the first record with a value longer than maxCharsPerColumn
 -- (4096) or more than maxColumns (512) values. Positions are recomputed from the text with offsets (only when such a
@@ -748,9 +774,9 @@ SELECT r.csv_row_number, CASE WHEN r.kind = 'ws' THEN [NULL]::VARCHAR[] ELSE r.f
   CASE WHEN r.kind = 'ws' OR (len(r.fields) = 1 AND r.fields[1] IS NULL) THEN false
        ELSE len(r.fields) = s.header_n END AS length_ok,
   r.plain
-FROM gtfs_vc_records r, gtfs_vc_state s
-WHERE s.header_ok AND r.rec_no > (SELECT min(rec_no) FROM gtfs_vc_records WHERE kind IN ('ws', 'row'))
-  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = (SELECT max(rec_no) FROM gtfs_vc_records)))
+FROM gtfs_vc_all_records() r, gtfs_vc_state s, gtfs_vc_text t
+WHERE s.header_ok AND r.rec_no > t.header_rec
+  AND (r.kind = 'row' OR (r.kind = 'ws' AND r.rec_no = t.last_rec))
   AND (s.fail_rec IS NULL OR r.rec_no < s.fail_rec);
 
 -- ---------------------------------------------------------------- field parsers (RowParser, Gtfs* types)
@@ -1496,8 +1522,9 @@ CREATE OR REPLACE MACRO gtfs_vc_url_ok(s) AS (
 
 -- ---------------------------------------------------------------- values and row notices
 -- Per loaded table (macros generated by test/validation/gen_loader.py, at the end of this file):
---   gtfs_vc_wide_build_<table>()    the data rows of the header's length, one column per schema column: raw value
---                                   r_<column> (NULL when the header lacks the column) and parsed value p_<column>
+--   gtfs_vc_wide_build_<table>()    the data rows, with row_length (NULL for the header's length) and one column per
+--                                   schema column: raw value r_<column> (NULL when the header lacks the column) and
+--                                   parsed value p_<column>
 --   gtfs_vc_cell_notices_<table>()  RowParser / DefaultFieldValidator notices of those values
 --   gtfs_vc_entities_<table>()      the rows without an ERROR notice of their own, as gtfs_v_<table> stores them
 
@@ -1507,16 +1534,17 @@ CREATE OR REPLACE MACRO gtfs_vc_cmp0(p_kind, p_vi, p_vd) AS (
        WHEN isnan(p_vd) THEN 1 WHEN p_vd = 0 AND signbit(p_vd) THEN -1 ELSE sign(p_vd) END
 );
 
--- RowParser.checkRowLength notices of the data rows.
-CREATE OR REPLACE MACRO gtfs_vc_row_length_notices(p_file) AS TABLE
-SELECT r.csv_row_number,
-  CASE WHEN len(r.fields) = 1 AND r.fields[1] IS NULL THEN 'empty_row' ELSE 'invalid_row_length' END AS code,
-  gtfs_validation_notice(CASE WHEN len(r.fields) = 1 AND r.fields[1] IS NULL
-    THEN json_object('filename', p_file, 'csvRowNumber', r.csv_row_number)
-    ELSE json_object('filename', p_file, 'csvRowNumber', r.csv_row_number, 'rowLength', len(r.fields),
-                     'headerCount', s.header_n) END) AS notice,
-  NOT (len(r.fields) = 1 AND r.fields[1] IS NULL) AS err
-FROM gtfs_vc_data_rows() r, gtfs_vc_state s WHERE NOT r.length_ok;
+-- RowParser.checkRowLength notice of a data row whose row_length (gtfs_vc_wide_<table>) is not NULL: empty_row for
+-- 0 (one empty value), else invalid_row_length.
+CREATE OR REPLACE MACRO gtfs_vc_row_length_code(p_row_length) AS (
+  CASE WHEN p_row_length = 0 THEN 'empty_row' ELSE 'invalid_row_length' END
+);
+CREATE OR REPLACE MACRO gtfs_vc_row_length_notice(p_file, p_row, p_row_length, p_header_n) AS (
+  gtfs_validation_notice(CASE WHEN p_row_length = 0
+    THEN json_object('filename', p_file, 'csvRowNumber', p_row)
+    ELSE json_object('filename', p_file, 'csvRowNumber', p_row, 'rowLength', p_row_length, 'headerCount', p_header_n)
+  END)
+);
 
 -- CsvFileLoader's TableStatus of the current file.
 CREATE OR REPLACE MACRO gtfs_vc_status() AS (
@@ -1528,59 +1556,90 @@ CREATE OR REPLACE MACRO gtfs_vc_status() AS (
 );
 
 -- LOADER-GENERATED-BEGIN (test/validation/gen_loader.py; do not edit)
--- Data rows of stops.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+-- Data rows of stops.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_stops() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_stop_id,
   r_stop_code,
   r_stop_name,
   r_tts_stop_name,
   r_stop_desc,
-  r_stop_lat,
-  gtfs_vc_double(CASE WHEN plain THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END) AS p_stop_lat,
-  r_stop_lon,
-  gtfs_vc_double(CASE WHEN plain THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END) AS p_stop_lon,
+  CASE WHEN p_stop_lat IS NULL OR NOT plain THEN r_stop_lat END AS r_stop_lat,
+  p_stop_lat,
+  CASE WHEN p_stop_lon IS NULL OR NOT plain THEN r_stop_lon END AS r_stop_lon,
+  p_stop_lon,
   r_zone_id,
   r_stop_url,
-  r_location_type,
-  gtfs_vc_int(CASE WHEN plain THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
+  CASE WHEN p_location_type IS NULL OR NOT plain THEN r_location_type END AS r_location_type,
+  p_location_type,
   r_parent_station,
   r_stop_timezone,
-  r_wheelchair_boarding,
-  gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
+  CASE WHEN p_wheelchair_boarding IS NULL OR NOT plain THEN r_wheelchair_boarding END AS r_wheelchair_boarding,
+  p_wheelchair_boarding,
   r_level_id,
   r_platform_code,
-  r_stop_access,
-  gtfs_vc_int(CASE WHEN plain THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
+  CASE WHEN p_stop_access IS NULL OR NOT plain THEN r_stop_access END AS r_stop_access,
+  p_stop_access
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_stop_id,
-    d.fields[p.pos[2]] AS r_stop_code,
-    d.fields[p.pos[3]] AS r_stop_name,
-    d.fields[p.pos[4]] AS r_tts_stop_name,
-    d.fields[p.pos[5]] AS r_stop_desc,
-    d.fields[p.pos[6]] AS r_stop_lat,
-    d.fields[p.pos[7]] AS r_stop_lon,
-    d.fields[p.pos[8]] AS r_zone_id,
-    d.fields[p.pos[9]] AS r_stop_url,
-    d.fields[p.pos[10]] AS r_location_type,
-    d.fields[p.pos[11]] AS r_parent_station,
-    d.fields[p.pos[12]] AS r_stop_timezone,
-    d.fields[p.pos[13]] AS r_wheelchair_boarding,
-    d.fields[p.pos[14]] AS r_level_id,
-    d.fields[p.pos[15]] AS r_platform_code,
-    d.fields[p.pos[16]] AS r_stop_access
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of stops.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_stop_id,
+    r_stop_code,
+    r_stop_name,
+    r_tts_stop_name,
+    r_stop_desc,
+    r_stop_lat,
+    gtfs_vc_double(CASE WHEN plain THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END) AS p_stop_lat,
+    r_stop_lon,
+    gtfs_vc_double(CASE WHEN plain THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END) AS p_stop_lon,
+    r_zone_id,
+    r_stop_url,
+    r_location_type,
+    gtfs_vc_int(CASE WHEN plain THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
+    r_parent_station,
+    r_stop_timezone,
+    r_wheelchair_boarding,
+    gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
+    r_level_id,
+    r_platform_code,
+    r_stop_access,
+    gtfs_vc_int(CASE WHEN plain THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_stop_id,
+      d.fields[p.pos[2]] AS r_stop_code,
+      d.fields[p.pos[3]] AS r_stop_name,
+      d.fields[p.pos[4]] AS r_tts_stop_name,
+      d.fields[p.pos[5]] AS r_stop_desc,
+      d.fields[p.pos[6]] AS r_stop_lat,
+      d.fields[p.pos[7]] AS r_stop_lon,
+      d.fields[p.pos[8]] AS r_zone_id,
+      d.fields[p.pos[9]] AS r_stop_url,
+      d.fields[p.pos[10]] AS r_location_type,
+      d.fields[p.pos[11]] AS r_parent_station,
+      d.fields[p.pos[12]] AS r_stop_timezone,
+      d.fields[p.pos[13]] AS r_wheelchair_boarding,
+      d.fields[p.pos[14]] AS r_level_id,
+      d.fields[p.pos[15]] AS r_platform_code,
+      d.fields[p.pos[16]] AS r_stop_access
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of stops.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_stops() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_stops
-  WHERE (r_stop_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_stop_id IS NULL)
     OR (NOT plain AND contains(r_stop_id, chr(65533)))
     OR (NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id)
@@ -1644,7 +1703,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND (contains(r_stop_access, chr(10)) OR contains(r_stop_access, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_stop_access) <> r_stop_access)
     OR (r_stop_access IS NOT NULL AND p_stop_access IS NULL)
-    OR (gtfs_validation_enum_name('GtfsStopAccess', p_stop_access) = 'UNRECOGNIZED')
+    OR (gtfs_validation_enum_name('GtfsStopAccess', p_stop_access) = 'UNRECOGNIZED'))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -1929,54 +1988,84 @@ SELECT w.csv_row_number,
   (CASE WHEN plain THEN r_platform_code ELSE gtfs_vc_trim(r_platform_code) END)::VARCHAR AS platform_code,
   p_stop_access AS stop_access
 FROM gtfs_vc_wide_stops w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of pathways.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of pathways.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_pathways() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_pathway_id,
   r_from_stop_id,
   r_to_stop_id,
-  r_pathway_mode,
-  gtfs_vc_int(CASE WHEN plain THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
-  r_is_bidirectional,
-  gtfs_vc_int(CASE WHEN plain THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
-  r_length,
-  gtfs_vc_double(CASE WHEN plain THEN r_length ELSE gtfs_vc_trim(r_length) END) AS p_length,
-  r_traversal_time,
-  gtfs_vc_int(CASE WHEN plain THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
-  r_stair_count,
-  gtfs_vc_int(CASE WHEN plain THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
-  r_max_slope,
-  gtfs_vc_double(CASE WHEN plain THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS p_max_slope,
-  r_min_width,
-  gtfs_vc_double(CASE WHEN plain THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END) AS p_min_width,
+  CASE WHEN p_pathway_mode IS NULL OR NOT plain THEN r_pathway_mode END AS r_pathway_mode,
+  p_pathway_mode,
+  CASE WHEN p_is_bidirectional IS NULL OR NOT plain THEN r_is_bidirectional END AS r_is_bidirectional,
+  p_is_bidirectional,
+  CASE WHEN p_length IS NULL OR NOT plain THEN r_length END AS r_length,
+  p_length,
+  CASE WHEN p_traversal_time IS NULL OR NOT plain THEN r_traversal_time END AS r_traversal_time,
+  p_traversal_time,
+  CASE WHEN p_stair_count IS NULL OR NOT plain THEN r_stair_count END AS r_stair_count,
+  p_stair_count,
+  CASE WHEN p_max_slope IS NULL OR NOT plain THEN r_max_slope END AS r_max_slope,
+  p_max_slope,
+  CASE WHEN p_min_width IS NULL OR NOT plain THEN r_min_width END AS r_min_width,
+  p_min_width,
   r_signposted_as,
   r_reversed_signposted_as
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_pathway_id,
-    d.fields[p.pos[2]] AS r_from_stop_id,
-    d.fields[p.pos[3]] AS r_to_stop_id,
-    d.fields[p.pos[4]] AS r_pathway_mode,
-    d.fields[p.pos[5]] AS r_is_bidirectional,
-    d.fields[p.pos[6]] AS r_length,
-    d.fields[p.pos[7]] AS r_traversal_time,
-    d.fields[p.pos[8]] AS r_stair_count,
-    d.fields[p.pos[9]] AS r_max_slope,
-    d.fields[p.pos[10]] AS r_min_width,
-    d.fields[p.pos[11]] AS r_signposted_as,
-    d.fields[p.pos[12]] AS r_reversed_signposted_as
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of pathways.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_pathway_id,
+    r_from_stop_id,
+    r_to_stop_id,
+    r_pathway_mode,
+    gtfs_vc_int(CASE WHEN plain THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
+    r_is_bidirectional,
+    gtfs_vc_int(CASE WHEN plain THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
+    r_length,
+    gtfs_vc_double(CASE WHEN plain THEN r_length ELSE gtfs_vc_trim(r_length) END) AS p_length,
+    r_traversal_time,
+    gtfs_vc_int(CASE WHEN plain THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
+    r_stair_count,
+    gtfs_vc_int(CASE WHEN plain THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
+    r_max_slope,
+    gtfs_vc_double(CASE WHEN plain THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS p_max_slope,
+    r_min_width,
+    gtfs_vc_double(CASE WHEN plain THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END) AS p_min_width,
+    r_signposted_as,
+    r_reversed_signposted_as
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_pathway_id,
+      d.fields[p.pos[2]] AS r_from_stop_id,
+      d.fields[p.pos[3]] AS r_to_stop_id,
+      d.fields[p.pos[4]] AS r_pathway_mode,
+      d.fields[p.pos[5]] AS r_is_bidirectional,
+      d.fields[p.pos[6]] AS r_length,
+      d.fields[p.pos[7]] AS r_traversal_time,
+      d.fields[p.pos[8]] AS r_stair_count,
+      d.fields[p.pos[9]] AS r_max_slope,
+      d.fields[p.pos[10]] AS r_min_width,
+      d.fields[p.pos[11]] AS r_signposted_as,
+      d.fields[p.pos[12]] AS r_reversed_signposted_as
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of pathways.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_pathways() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_pathways
-  WHERE (r_pathway_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_pathway_id IS NULL)
     OR (NOT plain AND contains(r_pathway_id, chr(65533)))
     OR (NOT plain AND (contains(r_pathway_id, chr(10)) OR contains(r_pathway_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_pathway_id) <> r_pathway_id)
@@ -1991,13 +2080,13 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND (contains(r_to_stop_id, chr(10)) OR contains(r_to_stop_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_to_stop_id) <> r_to_stop_id)
     OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END, '[^\x20-\x7E]'))
-    OR (r_pathway_mode IS NULL)
+    OR (r_pathway_mode IS NULL AND p_pathway_mode IS NULL)
     OR (NOT plain AND contains(r_pathway_mode, chr(65533)))
     OR (NOT plain AND (contains(r_pathway_mode, chr(10)) OR contains(r_pathway_mode, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_pathway_mode) <> r_pathway_mode)
     OR (r_pathway_mode IS NOT NULL AND p_pathway_mode IS NULL)
     OR (gtfs_validation_enum_name('GtfsPathwayMode', p_pathway_mode) = 'UNRECOGNIZED')
-    OR (r_is_bidirectional IS NULL)
+    OR (r_is_bidirectional IS NULL AND p_is_bidirectional IS NULL)
     OR (NOT plain AND contains(r_is_bidirectional, chr(65533)))
     OR (NOT plain AND (contains(r_is_bidirectional, chr(10)) OR contains(r_is_bidirectional, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_is_bidirectional) <> r_is_bidirectional)
@@ -2032,7 +2121,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND gtfs_vc_trim(r_signposted_as) <> r_signposted_as)
     OR (NOT plain AND contains(r_reversed_signposted_as, chr(65533)))
     OR (NOT plain AND (contains(r_reversed_signposted_as, chr(10)) OR contains(r_reversed_signposted_as, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_reversed_signposted_as) <> r_reversed_signposted_as)
+    OR (NOT plain AND gtfs_vc_trim(r_reversed_signposted_as) <> r_reversed_signposted_as))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -2097,7 +2186,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode') AS notice
-  FROM w WHERE r_pathway_mode IS NULL
+  FROM w WHERE r_pathway_mode IS NULL AND p_pathway_mode IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode) AS notice
@@ -2121,7 +2210,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional') AS notice
-  FROM w WHERE r_is_bidirectional IS NULL
+  FROM w WHERE r_is_bidirectional IS NULL AND p_is_bidirectional IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional) AS notice
@@ -2281,58 +2370,90 @@ SELECT w.csv_row_number,
   (CASE WHEN plain THEN r_signposted_as ELSE gtfs_vc_trim(r_signposted_as) END)::VARCHAR AS signposted_as,
   (CASE WHEN plain THEN r_reversed_signposted_as ELSE gtfs_vc_trim(r_reversed_signposted_as) END)::VARCHAR AS reversed_signposted_as
 FROM gtfs_vc_wide_pathways w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of routes.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of routes.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_routes() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_route_id,
   r_agency_id,
   r_route_short_name,
   r_route_long_name,
   r_route_desc,
-  r_route_type,
-  gtfs_vc_int(CASE WHEN plain THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
+  CASE WHEN p_route_type IS NULL OR NOT plain THEN r_route_type END AS r_route_type,
+  p_route_type,
   r_route_url,
-  r_route_color,
-  gtfs_vc_color(CASE WHEN plain THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS p_route_color,
-  r_route_text_color,
-  gtfs_vc_color(CASE WHEN plain THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS p_route_text_color,
-  r_route_sort_order,
-  gtfs_vc_int(CASE WHEN plain THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
-  r_continuous_pickup,
-  gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
-  r_continuous_drop_off,
-  gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+  CASE WHEN p_route_color IS NULL OR NOT plain THEN r_route_color END AS r_route_color,
+  p_route_color,
+  CASE WHEN p_route_text_color IS NULL OR NOT plain THEN r_route_text_color END AS r_route_text_color,
+  p_route_text_color,
+  CASE WHEN p_route_sort_order IS NULL OR NOT plain THEN r_route_sort_order END AS r_route_sort_order,
+  p_route_sort_order,
+  CASE WHEN p_continuous_pickup IS NULL OR NOT plain THEN r_continuous_pickup END AS r_continuous_pickup,
+  p_continuous_pickup,
+  CASE WHEN p_continuous_drop_off IS NULL OR NOT plain THEN r_continuous_drop_off END AS r_continuous_drop_off,
+  p_continuous_drop_off,
   r_network_id,
-  r_cemv_support,
-  gtfs_vc_int(CASE WHEN plain THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
+  CASE WHEN p_cemv_support IS NULL OR NOT plain THEN r_cemv_support END AS r_cemv_support,
+  p_cemv_support
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_route_id,
-    d.fields[p.pos[2]] AS r_agency_id,
-    d.fields[p.pos[3]] AS r_route_short_name,
-    d.fields[p.pos[4]] AS r_route_long_name,
-    d.fields[p.pos[5]] AS r_route_desc,
-    d.fields[p.pos[6]] AS r_route_type,
-    d.fields[p.pos[7]] AS r_route_url,
-    d.fields[p.pos[8]] AS r_route_color,
-    d.fields[p.pos[9]] AS r_route_text_color,
-    d.fields[p.pos[10]] AS r_route_sort_order,
-    d.fields[p.pos[11]] AS r_continuous_pickup,
-    d.fields[p.pos[12]] AS r_continuous_drop_off,
-    d.fields[p.pos[13]] AS r_network_id,
-    d.fields[p.pos[14]] AS r_cemv_support
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of routes.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_route_id,
+    r_agency_id,
+    r_route_short_name,
+    r_route_long_name,
+    r_route_desc,
+    r_route_type,
+    gtfs_vc_int(CASE WHEN plain THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
+    r_route_url,
+    r_route_color,
+    gtfs_vc_color(CASE WHEN plain THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS p_route_color,
+    r_route_text_color,
+    gtfs_vc_color(CASE WHEN plain THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS p_route_text_color,
+    r_route_sort_order,
+    gtfs_vc_int(CASE WHEN plain THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
+    r_continuous_pickup,
+    gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    r_continuous_drop_off,
+    gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    r_network_id,
+    r_cemv_support,
+    gtfs_vc_int(CASE WHEN plain THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_route_id,
+      d.fields[p.pos[2]] AS r_agency_id,
+      d.fields[p.pos[3]] AS r_route_short_name,
+      d.fields[p.pos[4]] AS r_route_long_name,
+      d.fields[p.pos[5]] AS r_route_desc,
+      d.fields[p.pos[6]] AS r_route_type,
+      d.fields[p.pos[7]] AS r_route_url,
+      d.fields[p.pos[8]] AS r_route_color,
+      d.fields[p.pos[9]] AS r_route_text_color,
+      d.fields[p.pos[10]] AS r_route_sort_order,
+      d.fields[p.pos[11]] AS r_continuous_pickup,
+      d.fields[p.pos[12]] AS r_continuous_drop_off,
+      d.fields[p.pos[13]] AS r_network_id,
+      d.fields[p.pos[14]] AS r_cemv_support
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of routes.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_routes() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_routes
-  WHERE (r_route_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_route_id IS NULL)
     OR (NOT plain AND contains(r_route_id, chr(65533)))
     OR (NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id)
@@ -2350,7 +2471,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND contains(r_route_desc, chr(65533)))
     OR (NOT plain AND (contains(r_route_desc, chr(10)) OR contains(r_route_desc, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_route_desc) <> r_route_desc)
-    OR (r_route_type IS NULL)
+    OR (r_route_type IS NULL AND p_route_type IS NULL)
     OR (NOT plain AND contains(r_route_type, chr(65533)))
     OR (NOT plain AND (contains(r_route_type, chr(10)) OR contains(r_route_type, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_route_type) <> r_route_type)
@@ -2391,7 +2512,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND (contains(r_cemv_support, chr(10)) OR contains(r_cemv_support, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_cemv_support) <> r_cemv_support)
     OR (r_cemv_support IS NOT NULL AND p_cemv_support IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContactlessEmvSupport', p_cemv_support) = 'UNRECOGNIZED')
+    OR (gtfs_validation_enum_name('GtfsContactlessEmvSupport', p_cemv_support) = 'UNRECOGNIZED'))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -2468,7 +2589,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type') AS notice
-  FROM w WHERE r_route_type IS NULL
+  FROM w WHERE r_route_type IS NULL AND p_route_type IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type) AS notice
@@ -2654,55 +2775,85 @@ SELECT w.csv_row_number,
   (CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END)::VARCHAR AS network_id,
   p_cemv_support AS cemv_support
 FROM gtfs_vc_wide_routes w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of trips.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of trips.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_trips() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_trip_id,
   r_route_id,
   r_service_id,
   r_trip_headsign,
   r_trip_short_name,
-  r_direction_id,
-  gtfs_vc_int(CASE WHEN plain THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
+  CASE WHEN p_direction_id IS NULL OR NOT plain THEN r_direction_id END AS r_direction_id,
+  p_direction_id,
   r_block_id,
   r_shape_id,
-  r_wheelchair_accessible,
-  gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
-  r_bikes_allowed,
-  gtfs_vc_int(CASE WHEN plain THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
-  r_cars_allowed,
-  gtfs_vc_int(CASE WHEN plain THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
-  r_safe_duration_factor,
-  gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS p_safe_duration_factor,
-  r_safe_duration_offset,
-  gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END) AS p_safe_duration_offset
+  CASE WHEN p_wheelchair_accessible IS NULL OR NOT plain THEN r_wheelchair_accessible END AS r_wheelchair_accessible,
+  p_wheelchair_accessible,
+  CASE WHEN p_bikes_allowed IS NULL OR NOT plain THEN r_bikes_allowed END AS r_bikes_allowed,
+  p_bikes_allowed,
+  CASE WHEN p_cars_allowed IS NULL OR NOT plain THEN r_cars_allowed END AS r_cars_allowed,
+  p_cars_allowed,
+  CASE WHEN p_safe_duration_factor IS NULL OR NOT plain THEN r_safe_duration_factor END AS r_safe_duration_factor,
+  p_safe_duration_factor,
+  CASE WHEN p_safe_duration_offset IS NULL OR NOT plain THEN r_safe_duration_offset END AS r_safe_duration_offset,
+  p_safe_duration_offset
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_trip_id,
-    d.fields[p.pos[2]] AS r_route_id,
-    d.fields[p.pos[3]] AS r_service_id,
-    d.fields[p.pos[4]] AS r_trip_headsign,
-    d.fields[p.pos[5]] AS r_trip_short_name,
-    d.fields[p.pos[6]] AS r_direction_id,
-    d.fields[p.pos[7]] AS r_block_id,
-    d.fields[p.pos[8]] AS r_shape_id,
-    d.fields[p.pos[9]] AS r_wheelchair_accessible,
-    d.fields[p.pos[10]] AS r_bikes_allowed,
-    d.fields[p.pos[11]] AS r_cars_allowed,
-    d.fields[p.pos[12]] AS r_safe_duration_factor,
-    d.fields[p.pos[13]] AS r_safe_duration_offset
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of trips.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_trip_id,
+    r_route_id,
+    r_service_id,
+    r_trip_headsign,
+    r_trip_short_name,
+    r_direction_id,
+    gtfs_vc_int(CASE WHEN plain THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
+    r_block_id,
+    r_shape_id,
+    r_wheelchair_accessible,
+    gtfs_vc_int(CASE WHEN plain THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
+    r_bikes_allowed,
+    gtfs_vc_int(CASE WHEN plain THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
+    r_cars_allowed,
+    gtfs_vc_int(CASE WHEN plain THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
+    r_safe_duration_factor,
+    gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS p_safe_duration_factor,
+    r_safe_duration_offset,
+    gtfs_vc_double(CASE WHEN plain THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END) AS p_safe_duration_offset
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_trip_id,
+      d.fields[p.pos[2]] AS r_route_id,
+      d.fields[p.pos[3]] AS r_service_id,
+      d.fields[p.pos[4]] AS r_trip_headsign,
+      d.fields[p.pos[5]] AS r_trip_short_name,
+      d.fields[p.pos[6]] AS r_direction_id,
+      d.fields[p.pos[7]] AS r_block_id,
+      d.fields[p.pos[8]] AS r_shape_id,
+      d.fields[p.pos[9]] AS r_wheelchair_accessible,
+      d.fields[p.pos[10]] AS r_bikes_allowed,
+      d.fields[p.pos[11]] AS r_cars_allowed,
+      d.fields[p.pos[12]] AS r_safe_duration_factor,
+      d.fields[p.pos[13]] AS r_safe_duration_offset
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of trips.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_trips() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_trips
-  WHERE (r_trip_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_trip_id IS NULL)
     OR (NOT plain AND contains(r_trip_id, chr(65533)))
     OR (NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id)
@@ -2759,7 +2910,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND contains(r_safe_duration_offset, chr(65533)))
     OR (NOT plain AND (contains(r_safe_duration_offset, chr(10)) OR contains(r_safe_duration_offset, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_safe_duration_offset) <> r_safe_duration_offset)
-    OR (r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL)
+    OR (r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -3013,70 +3164,110 @@ SELECT w.csv_row_number,
   p_safe_duration_factor AS safe_duration_factor,
   p_safe_duration_offset AS safe_duration_offset
 FROM gtfs_vc_wide_trips w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of stop_times.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of stop_times.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_stop_times() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_trip_id,
-  r_arrival_time,
-  gtfs_vc_time(CASE WHEN plain THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END) AS p_arrival_time,
-  r_departure_time,
-  gtfs_vc_time(CASE WHEN plain THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END) AS p_departure_time,
+  CASE WHEN p_arrival_time IS NULL OR NOT plain THEN r_arrival_time END AS r_arrival_time,
+  p_arrival_time,
+  CASE WHEN p_departure_time IS NULL OR NOT plain THEN r_departure_time END AS r_departure_time,
+  p_departure_time,
   r_stop_id,
   r_location_group_id,
   r_location_id,
-  r_stop_sequence,
-  gtfs_vc_int(CASE WHEN plain THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
+  CASE WHEN p_stop_sequence IS NULL OR NOT plain THEN r_stop_sequence END AS r_stop_sequence,
+  p_stop_sequence,
   r_stop_headsign,
-  r_start_pickup_drop_off_window,
-  gtfs_vc_time(CASE WHEN plain THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS p_start_pickup_drop_off_window,
-  r_end_pickup_drop_off_window,
-  gtfs_vc_time(CASE WHEN plain THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS p_end_pickup_drop_off_window,
-  r_pickup_type,
-  gtfs_vc_int(CASE WHEN plain THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
-  r_drop_off_type,
-  gtfs_vc_int(CASE WHEN plain THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
-  r_continuous_pickup,
-  gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
-  r_continuous_drop_off,
-  gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
-  r_shape_dist_traveled,
-  gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled,
-  r_timepoint,
-  gtfs_vc_int(CASE WHEN plain THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
+  CASE WHEN p_start_pickup_drop_off_window IS NULL OR NOT plain THEN r_start_pickup_drop_off_window END AS r_start_pickup_drop_off_window,
+  p_start_pickup_drop_off_window,
+  CASE WHEN p_end_pickup_drop_off_window IS NULL OR NOT plain THEN r_end_pickup_drop_off_window END AS r_end_pickup_drop_off_window,
+  p_end_pickup_drop_off_window,
+  CASE WHEN p_pickup_type IS NULL OR NOT plain THEN r_pickup_type END AS r_pickup_type,
+  p_pickup_type,
+  CASE WHEN p_drop_off_type IS NULL OR NOT plain THEN r_drop_off_type END AS r_drop_off_type,
+  p_drop_off_type,
+  CASE WHEN p_continuous_pickup IS NULL OR NOT plain THEN r_continuous_pickup END AS r_continuous_pickup,
+  p_continuous_pickup,
+  CASE WHEN p_continuous_drop_off IS NULL OR NOT plain THEN r_continuous_drop_off END AS r_continuous_drop_off,
+  p_continuous_drop_off,
+  CASE WHEN p_shape_dist_traveled IS NULL OR NOT plain THEN r_shape_dist_traveled END AS r_shape_dist_traveled,
+  p_shape_dist_traveled,
+  CASE WHEN p_timepoint IS NULL OR NOT plain THEN r_timepoint END AS r_timepoint,
+  p_timepoint,
   r_pickup_booking_rule_id,
   r_drop_off_booking_rule_id
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_trip_id,
-    d.fields[p.pos[2]] AS r_arrival_time,
-    d.fields[p.pos[3]] AS r_departure_time,
-    d.fields[p.pos[4]] AS r_stop_id,
-    d.fields[p.pos[5]] AS r_location_group_id,
-    d.fields[p.pos[6]] AS r_location_id,
-    d.fields[p.pos[7]] AS r_stop_sequence,
-    d.fields[p.pos[8]] AS r_stop_headsign,
-    d.fields[p.pos[9]] AS r_start_pickup_drop_off_window,
-    d.fields[p.pos[10]] AS r_end_pickup_drop_off_window,
-    d.fields[p.pos[11]] AS r_pickup_type,
-    d.fields[p.pos[12]] AS r_drop_off_type,
-    d.fields[p.pos[13]] AS r_continuous_pickup,
-    d.fields[p.pos[14]] AS r_continuous_drop_off,
-    d.fields[p.pos[15]] AS r_shape_dist_traveled,
-    d.fields[p.pos[16]] AS r_timepoint,
-    d.fields[p.pos[17]] AS r_pickup_booking_rule_id,
-    d.fields[p.pos[18]] AS r_drop_off_booking_rule_id
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of stop_times.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_trip_id,
+    r_arrival_time,
+    gtfs_vc_time(CASE WHEN plain THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END) AS p_arrival_time,
+    r_departure_time,
+    gtfs_vc_time(CASE WHEN plain THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END) AS p_departure_time,
+    r_stop_id,
+    r_location_group_id,
+    r_location_id,
+    r_stop_sequence,
+    gtfs_vc_int(CASE WHEN plain THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
+    r_stop_headsign,
+    r_start_pickup_drop_off_window,
+    gtfs_vc_time(CASE WHEN plain THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS p_start_pickup_drop_off_window,
+    r_end_pickup_drop_off_window,
+    gtfs_vc_time(CASE WHEN plain THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS p_end_pickup_drop_off_window,
+    r_pickup_type,
+    gtfs_vc_int(CASE WHEN plain THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
+    r_drop_off_type,
+    gtfs_vc_int(CASE WHEN plain THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
+    r_continuous_pickup,
+    gtfs_vc_int(CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    r_continuous_drop_off,
+    gtfs_vc_int(CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    r_shape_dist_traveled,
+    gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled,
+    r_timepoint,
+    gtfs_vc_int(CASE WHEN plain THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
+    r_pickup_booking_rule_id,
+    r_drop_off_booking_rule_id
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_trip_id,
+      d.fields[p.pos[2]] AS r_arrival_time,
+      d.fields[p.pos[3]] AS r_departure_time,
+      d.fields[p.pos[4]] AS r_stop_id,
+      d.fields[p.pos[5]] AS r_location_group_id,
+      d.fields[p.pos[6]] AS r_location_id,
+      d.fields[p.pos[7]] AS r_stop_sequence,
+      d.fields[p.pos[8]] AS r_stop_headsign,
+      d.fields[p.pos[9]] AS r_start_pickup_drop_off_window,
+      d.fields[p.pos[10]] AS r_end_pickup_drop_off_window,
+      d.fields[p.pos[11]] AS r_pickup_type,
+      d.fields[p.pos[12]] AS r_drop_off_type,
+      d.fields[p.pos[13]] AS r_continuous_pickup,
+      d.fields[p.pos[14]] AS r_continuous_drop_off,
+      d.fields[p.pos[15]] AS r_shape_dist_traveled,
+      d.fields[p.pos[16]] AS r_timepoint,
+      d.fields[p.pos[17]] AS r_pickup_booking_rule_id,
+      d.fields[p.pos[18]] AS r_drop_off_booking_rule_id
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of stop_times.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_stop_times() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_stop_times
-  WHERE (r_trip_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_trip_id IS NULL)
     OR (NOT plain AND contains(r_trip_id, chr(65533)))
     OR (NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id)
@@ -3101,7 +3292,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND (contains(r_location_id, chr(10)) OR contains(r_location_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_location_id) <> r_location_id)
     OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END, '[^\x20-\x7E]'))
-    OR (r_stop_sequence IS NULL)
+    OR (r_stop_sequence IS NULL AND p_stop_sequence IS NULL)
     OR (NOT plain AND contains(r_stop_sequence, chr(65533)))
     OR (NOT plain AND (contains(r_stop_sequence, chr(10)) OR contains(r_stop_sequence, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_stop_sequence) <> r_stop_sequence)
@@ -3155,7 +3346,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND contains(r_drop_off_booking_rule_id, chr(65533)))
     OR (NOT plain AND (contains(r_drop_off_booking_rule_id, chr(10)) OR contains(r_drop_off_booking_rule_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_drop_off_booking_rule_id) <> r_drop_off_booking_rule_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END, '[^\x20-\x7E]'))
+    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END, '[^\x20-\x7E]')))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -3260,7 +3451,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence') AS notice
-  FROM w WHERE r_stop_sequence IS NULL
+  FROM w WHERE r_stop_sequence IS NULL AND p_stop_sequence IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence) AS notice
@@ -3502,54 +3693,74 @@ SELECT w.csv_row_number,
   (CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END)::VARCHAR AS pickup_booking_rule_id,
   (CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END)::VARCHAR AS drop_off_booking_rule_id
 FROM gtfs_vc_wide_stop_times w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of shapes.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of shapes.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_shapes() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_shape_id,
-  r_shape_pt_lat,
-  gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END) AS p_shape_pt_lat,
-  r_shape_pt_lon,
-  gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS p_shape_pt_lon,
-  r_shape_pt_sequence,
-  gtfs_vc_int(CASE WHEN plain THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
-  r_shape_dist_traveled,
-  gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled
+  CASE WHEN p_shape_pt_lat IS NULL OR NOT plain THEN r_shape_pt_lat END AS r_shape_pt_lat,
+  p_shape_pt_lat,
+  CASE WHEN p_shape_pt_lon IS NULL OR NOT plain THEN r_shape_pt_lon END AS r_shape_pt_lon,
+  p_shape_pt_lon,
+  CASE WHEN p_shape_pt_sequence IS NULL OR NOT plain THEN r_shape_pt_sequence END AS r_shape_pt_sequence,
+  p_shape_pt_sequence,
+  CASE WHEN p_shape_dist_traveled IS NULL OR NOT plain THEN r_shape_dist_traveled END AS r_shape_dist_traveled,
+  p_shape_dist_traveled
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_shape_id,
-    d.fields[p.pos[2]] AS r_shape_pt_lat,
-    d.fields[p.pos[3]] AS r_shape_pt_lon,
-    d.fields[p.pos[4]] AS r_shape_pt_sequence,
-    d.fields[p.pos[5]] AS r_shape_dist_traveled
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of shapes.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_shape_id,
+    r_shape_pt_lat,
+    gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END) AS p_shape_pt_lat,
+    r_shape_pt_lon,
+    gtfs_vc_double(CASE WHEN plain THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS p_shape_pt_lon,
+    r_shape_pt_sequence,
+    gtfs_vc_int(CASE WHEN plain THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
+    r_shape_dist_traveled,
+    gtfs_vc_double(CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_shape_id,
+      d.fields[p.pos[2]] AS r_shape_pt_lat,
+      d.fields[p.pos[3]] AS r_shape_pt_lon,
+      d.fields[p.pos[4]] AS r_shape_pt_sequence,
+      d.fields[p.pos[5]] AS r_shape_dist_traveled
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of shapes.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_shapes() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_shapes
-  WHERE (r_shape_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_shape_id IS NULL)
     OR (NOT plain AND contains(r_shape_id, chr(65533)))
     OR (NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id)
     OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]'))
-    OR (r_shape_pt_lat IS NULL)
+    OR (r_shape_pt_lat IS NULL AND p_shape_pt_lat IS NULL)
     OR (NOT plain AND contains(r_shape_pt_lat, chr(65533)))
     OR (NOT plain AND (contains(r_shape_pt_lat, chr(10)) OR contains(r_shape_pt_lat, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_shape_pt_lat) <> r_shape_pt_lat)
     OR (r_shape_pt_lat IS NOT NULL AND p_shape_pt_lat IS NULL)
     OR (isnan(p_shape_pt_lat) OR NOT (-90 <= p_shape_pt_lat AND p_shape_pt_lat <= 90))
-    OR (r_shape_pt_lon IS NULL)
+    OR (r_shape_pt_lon IS NULL AND p_shape_pt_lon IS NULL)
     OR (NOT plain AND contains(r_shape_pt_lon, chr(65533)))
     OR (NOT plain AND (contains(r_shape_pt_lon, chr(10)) OR contains(r_shape_pt_lon, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_shape_pt_lon) <> r_shape_pt_lon)
     OR (r_shape_pt_lon IS NOT NULL AND p_shape_pt_lon IS NULL)
     OR (isnan(p_shape_pt_lon) OR NOT (-180 <= p_shape_pt_lon AND p_shape_pt_lon <= 180))
-    OR (r_shape_pt_sequence IS NULL)
+    OR (r_shape_pt_sequence IS NULL AND p_shape_pt_sequence IS NULL)
     OR (NOT plain AND contains(r_shape_pt_sequence, chr(65533)))
     OR (NOT plain AND (contains(r_shape_pt_sequence, chr(10)) OR contains(r_shape_pt_sequence, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_shape_pt_sequence) <> r_shape_pt_sequence)
@@ -3559,7 +3770,7 @@ WITH w AS MATERIALIZED (
     OR (NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled)
     OR (r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL)
-    OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0)
+    OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -3584,7 +3795,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat') AS notice
-  FROM w WHERE r_shape_pt_lat IS NULL
+  FROM w WHERE r_shape_pt_lat IS NULL AND p_shape_pt_lat IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat) AS notice
@@ -3608,7 +3819,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon') AS notice
-  FROM w WHERE r_shape_pt_lon IS NULL
+  FROM w WHERE r_shape_pt_lon IS NULL AND p_shape_pt_lon IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon) AS notice
@@ -3632,7 +3843,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence') AS notice
-  FROM w WHERE r_shape_pt_sequence IS NULL
+  FROM w WHERE r_shape_pt_sequence IS NULL AND p_shape_pt_sequence IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence) AS notice
@@ -3685,108 +3896,138 @@ SELECT w.csv_row_number,
   p_shape_pt_sequence AS shape_pt_sequence,
   p_shape_dist_traveled AS shape_dist_traveled
 FROM gtfs_vc_wide_shapes w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of calendar.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of calendar.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_calendar() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_service_id,
-  r_monday,
-  gtfs_vc_int(CASE WHEN plain THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
-  r_tuesday,
-  gtfs_vc_int(CASE WHEN plain THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
-  r_wednesday,
-  gtfs_vc_int(CASE WHEN plain THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
-  r_thursday,
-  gtfs_vc_int(CASE WHEN plain THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
-  r_friday,
-  gtfs_vc_int(CASE WHEN plain THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
-  r_saturday,
-  gtfs_vc_int(CASE WHEN plain THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
-  r_sunday,
-  gtfs_vc_int(CASE WHEN plain THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
-  r_start_date,
-  gtfs_vc_date(CASE WHEN plain THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS p_start_date,
-  r_end_date,
-  gtfs_vc_date(CASE WHEN plain THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END) AS p_end_date
+  CASE WHEN p_monday IS NULL OR NOT plain THEN r_monday END AS r_monday,
+  p_monday,
+  CASE WHEN p_tuesday IS NULL OR NOT plain THEN r_tuesday END AS r_tuesday,
+  p_tuesday,
+  CASE WHEN p_wednesday IS NULL OR NOT plain THEN r_wednesday END AS r_wednesday,
+  p_wednesday,
+  CASE WHEN p_thursday IS NULL OR NOT plain THEN r_thursday END AS r_thursday,
+  p_thursday,
+  CASE WHEN p_friday IS NULL OR NOT plain THEN r_friday END AS r_friday,
+  p_friday,
+  CASE WHEN p_saturday IS NULL OR NOT plain THEN r_saturday END AS r_saturday,
+  p_saturday,
+  CASE WHEN p_sunday IS NULL OR NOT plain THEN r_sunday END AS r_sunday,
+  p_sunday,
+  CASE WHEN p_start_date IS NULL OR NOT plain THEN r_start_date END AS r_start_date,
+  p_start_date,
+  CASE WHEN p_end_date IS NULL OR NOT plain THEN r_end_date END AS r_end_date,
+  p_end_date
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_service_id,
-    d.fields[p.pos[2]] AS r_monday,
-    d.fields[p.pos[3]] AS r_tuesday,
-    d.fields[p.pos[4]] AS r_wednesday,
-    d.fields[p.pos[5]] AS r_thursday,
-    d.fields[p.pos[6]] AS r_friday,
-    d.fields[p.pos[7]] AS r_saturday,
-    d.fields[p.pos[8]] AS r_sunday,
-    d.fields[p.pos[9]] AS r_start_date,
-    d.fields[p.pos[10]] AS r_end_date
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of calendar.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_service_id,
+    r_monday,
+    gtfs_vc_int(CASE WHEN plain THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
+    r_tuesday,
+    gtfs_vc_int(CASE WHEN plain THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
+    r_wednesday,
+    gtfs_vc_int(CASE WHEN plain THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
+    r_thursday,
+    gtfs_vc_int(CASE WHEN plain THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
+    r_friday,
+    gtfs_vc_int(CASE WHEN plain THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
+    r_saturday,
+    gtfs_vc_int(CASE WHEN plain THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
+    r_sunday,
+    gtfs_vc_int(CASE WHEN plain THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
+    r_start_date,
+    gtfs_vc_date(CASE WHEN plain THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS p_start_date,
+    r_end_date,
+    gtfs_vc_date(CASE WHEN plain THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END) AS p_end_date
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_service_id,
+      d.fields[p.pos[2]] AS r_monday,
+      d.fields[p.pos[3]] AS r_tuesday,
+      d.fields[p.pos[4]] AS r_wednesday,
+      d.fields[p.pos[5]] AS r_thursday,
+      d.fields[p.pos[6]] AS r_friday,
+      d.fields[p.pos[7]] AS r_saturday,
+      d.fields[p.pos[8]] AS r_sunday,
+      d.fields[p.pos[9]] AS r_start_date,
+      d.fields[p.pos[10]] AS r_end_date
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of calendar.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_calendar() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_calendar
-  WHERE (r_service_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_service_id IS NULL)
     OR (NOT plain AND contains(r_service_id, chr(65533)))
     OR (NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id)
     OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]'))
-    OR (r_monday IS NULL)
+    OR (r_monday IS NULL AND p_monday IS NULL)
     OR (NOT plain AND contains(r_monday, chr(65533)))
     OR (NOT plain AND (contains(r_monday, chr(10)) OR contains(r_monday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_monday) <> r_monday)
     OR (r_monday IS NOT NULL AND p_monday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_monday) = 'UNRECOGNIZED')
-    OR (r_tuesday IS NULL)
+    OR (r_tuesday IS NULL AND p_tuesday IS NULL)
     OR (NOT plain AND contains(r_tuesday, chr(65533)))
     OR (NOT plain AND (contains(r_tuesday, chr(10)) OR contains(r_tuesday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_tuesday) <> r_tuesday)
     OR (r_tuesday IS NOT NULL AND p_tuesday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_tuesday) = 'UNRECOGNIZED')
-    OR (r_wednesday IS NULL)
+    OR (r_wednesday IS NULL AND p_wednesday IS NULL)
     OR (NOT plain AND contains(r_wednesday, chr(65533)))
     OR (NOT plain AND (contains(r_wednesday, chr(10)) OR contains(r_wednesday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_wednesday) <> r_wednesday)
     OR (r_wednesday IS NOT NULL AND p_wednesday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_wednesday) = 'UNRECOGNIZED')
-    OR (r_thursday IS NULL)
+    OR (r_thursday IS NULL AND p_thursday IS NULL)
     OR (NOT plain AND contains(r_thursday, chr(65533)))
     OR (NOT plain AND (contains(r_thursday, chr(10)) OR contains(r_thursday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_thursday) <> r_thursday)
     OR (r_thursday IS NOT NULL AND p_thursday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_thursday) = 'UNRECOGNIZED')
-    OR (r_friday IS NULL)
+    OR (r_friday IS NULL AND p_friday IS NULL)
     OR (NOT plain AND contains(r_friday, chr(65533)))
     OR (NOT plain AND (contains(r_friday, chr(10)) OR contains(r_friday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_friday) <> r_friday)
     OR (r_friday IS NOT NULL AND p_friday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_friday) = 'UNRECOGNIZED')
-    OR (r_saturday IS NULL)
+    OR (r_saturday IS NULL AND p_saturday IS NULL)
     OR (NOT plain AND contains(r_saturday, chr(65533)))
     OR (NOT plain AND (contains(r_saturday, chr(10)) OR contains(r_saturday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_saturday) <> r_saturday)
     OR (r_saturday IS NOT NULL AND p_saturday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_saturday) = 'UNRECOGNIZED')
-    OR (r_sunday IS NULL)
+    OR (r_sunday IS NULL AND p_sunday IS NULL)
     OR (NOT plain AND contains(r_sunday, chr(65533)))
     OR (NOT plain AND (contains(r_sunday, chr(10)) OR contains(r_sunday, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_sunday) <> r_sunday)
     OR (r_sunday IS NOT NULL AND p_sunday IS NULL)
     OR (gtfs_validation_enum_name('GtfsCalendarService', p_sunday) = 'UNRECOGNIZED')
-    OR (r_start_date IS NULL)
+    OR (r_start_date IS NULL AND p_start_date IS NULL)
     OR (NOT plain AND contains(r_start_date, chr(65533)))
     OR (NOT plain AND (contains(r_start_date, chr(10)) OR contains(r_start_date, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_start_date) <> r_start_date)
     OR (r_start_date IS NOT NULL AND p_start_date IS NULL)
-    OR (r_end_date IS NULL)
+    OR (r_end_date IS NULL AND p_end_date IS NULL)
     OR (NOT plain AND contains(r_end_date, chr(65533)))
     OR (NOT plain AND (contains(r_end_date, chr(10)) OR contains(r_end_date, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_end_date) <> r_end_date)
-    OR (r_end_date IS NOT NULL AND p_end_date IS NULL)
+    OR (r_end_date IS NOT NULL AND p_end_date IS NULL))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -3811,7 +4052,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday') AS notice
-  FROM w WHERE r_monday IS NULL
+  FROM w WHERE r_monday IS NULL AND p_monday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday) AS notice
@@ -3835,7 +4076,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday') AS notice
-  FROM w WHERE r_tuesday IS NULL
+  FROM w WHERE r_tuesday IS NULL AND p_tuesday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday) AS notice
@@ -3859,7 +4100,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday') AS notice
-  FROM w WHERE r_wednesday IS NULL
+  FROM w WHERE r_wednesday IS NULL AND p_wednesday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday) AS notice
@@ -3883,7 +4124,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday') AS notice
-  FROM w WHERE r_thursday IS NULL
+  FROM w WHERE r_thursday IS NULL AND p_thursday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday) AS notice
@@ -3907,7 +4148,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday') AS notice
-  FROM w WHERE r_friday IS NULL
+  FROM w WHERE r_friday IS NULL AND p_friday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday) AS notice
@@ -3931,7 +4172,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday') AS notice
-  FROM w WHERE r_saturday IS NULL
+  FROM w WHERE r_saturday IS NULL AND p_saturday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday) AS notice
@@ -3955,7 +4196,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday') AS notice
-  FROM w WHERE r_sunday IS NULL
+  FROM w WHERE r_sunday IS NULL AND p_sunday IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday) AS notice
@@ -3979,7 +4220,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date') AS notice
-  FROM w WHERE r_start_date IS NULL
+  FROM w WHERE r_start_date IS NULL AND p_start_date IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date) AS notice
@@ -3999,7 +4240,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date') AS notice
-  FROM w WHERE r_end_date IS NULL
+  FROM w WHERE r_end_date IS NULL AND p_end_date IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date) AS notice
@@ -4033,46 +4274,62 @@ SELECT w.csv_row_number,
   p_start_date AS start_date,
   p_end_date AS end_date
 FROM gtfs_vc_wide_calendar w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
--- Data rows of calendar_dates.txt with the header's length: the raw value of each schema column (the header's column
--- of that name, NULL without one) and the value Java parses from the trimmed one.
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+-- Data rows of calendar_dates.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
+-- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
+-- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
+-- plain or the value does not parse: no notice reads it otherwise.
 CREATE OR REPLACE MACRO gtfs_vc_wide_build_calendar_dates() AS TABLE
 SELECT csv_row_number,
   plain,
+  row_length,
   r_service_id,
-  r_date,
-  gtfs_vc_date(CASE WHEN plain THEN r_date ELSE gtfs_vc_trim(r_date) END) AS p_date,
-  r_exception_type,
-  gtfs_vc_int(CASE WHEN plain THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
+  CASE WHEN p_date IS NULL OR NOT plain THEN r_date END AS r_date,
+  p_date,
+  CASE WHEN p_exception_type IS NULL OR NOT plain THEN r_exception_type END AS r_exception_type,
+  p_exception_type
 FROM (
-  SELECT d.csv_row_number,
-    d.plain,
-    d.fields[p.pos[1]] AS r_service_id,
-    d.fields[p.pos[2]] AS r_date,
-    d.fields[p.pos[3]] AS r_exception_type
-  FROM gtfs_vc_data_rows() d, gtfs_vc_pos p
-  WHERE d.length_ok);
--- RowParser / DefaultFieldValidator notices of the values of calendar_dates.txt (fieldValue: raw for the character
--- checks, trimmed after). One scan keeps the rows with any notice; each check then reads only those.
+  SELECT csv_row_number,
+    plain,
+    row_length,
+    r_service_id,
+    r_date,
+    gtfs_vc_date(CASE WHEN plain THEN r_date ELSE gtfs_vc_trim(r_date) END) AS p_date,
+    r_exception_type,
+    gtfs_vc_int(CASE WHEN plain THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
+  FROM (
+    SELECT d.csv_row_number,
+      d.plain,
+      CASE WHEN d.length_ok THEN NULL WHEN len(d.fields) = 1 AND d.fields[1] IS NULL THEN 0
+         ELSE len(d.fields) END::INTEGER AS row_length,
+      d.fields[p.pos[1]] AS r_service_id,
+      d.fields[p.pos[2]] AS r_date,
+      d.fields[p.pos[3]] AS r_exception_type
+    FROM gtfs_vc_data_rows() d, gtfs_vc_pos p));
+-- RowParser / DefaultFieldValidator notices of the values of calendar_dates.txt, in rows of the header's length
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
+-- check then reads only those.
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_calendar_dates() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_calendar_dates
-  WHERE (r_service_id IS NULL)
+  WHERE row_length IS NULL AND (
+    (r_service_id IS NULL)
     OR (NOT plain AND contains(r_service_id, chr(65533)))
     OR (NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id)
     OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]'))
-    OR (r_date IS NULL)
+    OR (r_date IS NULL AND p_date IS NULL)
     OR (NOT plain AND contains(r_date, chr(65533)))
     OR (NOT plain AND (contains(r_date, chr(10)) OR contains(r_date, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_date) <> r_date)
     OR (r_date IS NOT NULL AND p_date IS NULL)
-    OR (r_exception_type IS NULL)
+    OR (r_exception_type IS NULL AND p_exception_type IS NULL)
     OR (NOT plain AND contains(r_exception_type, chr(65533)))
     OR (NOT plain AND (contains(r_exception_type, chr(10)) OR contains(r_exception_type, chr(13))))
     OR (NOT plain AND gtfs_vc_trim(r_exception_type) <> r_exception_type)
     OR (r_exception_type IS NOT NULL AND p_exception_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarDateExceptionType', p_exception_type) = 'UNRECOGNIZED')
+    OR (gtfs_validation_enum_name('GtfsCalendarDateExceptionType', p_exception_type) = 'UNRECOGNIZED'))
 ),
 n AS (
   SELECT csv_row_number, 'missing_required_field' AS code,
@@ -4097,7 +4354,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date') AS notice
-  FROM w WHERE r_date IS NULL
+  FROM w WHERE r_date IS NULL AND p_date IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date) AS notice
@@ -4117,7 +4374,7 @@ n AS (
   UNION ALL
   SELECT csv_row_number, 'missing_required_field' AS code,
     json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type') AS notice
-  FROM w WHERE r_exception_type IS NULL
+  FROM w WHERE r_exception_type IS NULL AND p_exception_type IS NULL
   UNION ALL
   SELECT csv_row_number, 'invalid_character' AS code,
     json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type) AS notice
@@ -4148,5 +4405,6 @@ SELECT w.csv_row_number,
   p_date AS date,
   p_exception_type AS exception_type
 FROM gtfs_vc_wide_calendar_dates w
-WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+WHERE w.row_length IS NULL
+  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
 -- LOADER-GENERATED-END
