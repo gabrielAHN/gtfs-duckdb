@@ -90,6 +90,14 @@ DuckDB v1.4, the version of DuckDB-WASM that GTFS Viz runs in the browser, commi
 memory for the same feed. With `SET threads=1` the New York feed takes 6.0 s at `memory_limit='2GB'` (1.9 GiB), and
 the 150 MB file runs out of memory at 2 GB on one thread too. Use DuckDB v2.0 for feeds larger than New York City's.
 
+With the browser's limits (DuckDB 1.4.3, `SET threads=1`, `memory_limit='3.1GiB'`, no temp directory, each statement
+its own transaction), the MTA Brooklyn bus feed (155 MB `stop_times.txt`, 2.4 million rows, 58,357 trips) validates in
+14.7 s with a 1.8 GiB peak. It used to run out of memory in the duplicate-trips rule; the travel-speed rule and the
+stop-to-shape matching ran out of memory on their own too. Each stop_times rule now peaks at 1.7 GiB or less, the
+0.4 GiB of loaded tables included (travel speed 1.6 GiB, stop-to-shape matching 0.9 GiB, duplicate trips 0.7 GiB).
+On DuckDB v2.0 with GTFS Tools' settings (2 threads, `memory_limit='4096MB'`), the rules section takes 4.5 s instead
+of 7.1 s on that feed and 1.6 s instead of 2.3 s on New York City's.
+
 ## What is validated
 
 The 8 files `gtfs_import` reads: `stops.txt`, `pathways.txt`, `routes.txt`, `trips.txt`, `stop_times.txt`,

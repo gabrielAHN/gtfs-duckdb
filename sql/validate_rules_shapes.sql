@@ -227,11 +227,14 @@ WITH pts AS MATERIALIZED (
   FROM stop_first s0
   LEFT JOIN stop_first s1 ON s1.stop_id = s0.parent_station
   LEFT JOIN stop_first s2 ON s2.stop_id = s1.parent_station
-), st AS MATERIALIZED (
-  SELECT * FROM gtfs_vr_shapes_stop_times()
 ), pat AS (
-  SELECT trip_id, list({'s': coalesce(stop_id, ''), 'd': coalesce(shape_dist_traveled, 0.0)} ORDER BY st_index) AS pattern
-  FROM st GROUP BY trip_id
+  -- Each trip's (stop_id, shape_dist_traveled) list in stop_sequence order. list_sort over the unordered list: a
+  -- list(... ORDER BY ...) aggregate keeps a sort state per trip and ran out of memory on large feeds.
+  SELECT x.trip_id,
+         list_transform(list_sort(list({'q': x.stop_sequence, 'r': x.csv_row_number, 's': coalesce(x.stop_id, ''),
+                                        'd': coalesce(x.shape_dist_traveled, 0.0)}), 'ASC', 'NULLS LAST'),
+                        lambda e: {'s': e.s, 'd': e.d}) AS pattern
+  FROM gtfs_v_stop_times x GROUP BY x.trip_id
 ), shape_trips AS (
   SELECT t.csv_row_number AS trip_row, coalesce(t.trip_id, '') AS trip_id, coalesce(t.shape_id, '') AS shape_id,
          coalesce(t.route_id, '') AS route_id, p.pattern
@@ -240,12 +243,19 @@ WITH pts AS MATERIALIZED (
   JOIN pat p ON p.trip_id = coalesce(t.trip_id, '')
 ), first_trips AS (
   SELECT min(trip_row) AS trip_row FROM shape_trips GROUP BY shape_id, pattern
-), jobs AS (
+), jobs AS MATERIALIZED (
   SELECT t.trip_row, t.trip_id, t.shape_id, r.route_type
   FROM first_trips f
   JOIN shape_trips t ON t.trip_row = f.trip_row
   JOIN (SELECT DISTINCT ON (route_id) route_id, route_type FROM gtfs_v_routes WHERE route_id IS NOT NULL
         ORDER BY route_id, csv_row_number) r ON r.route_id = t.route_id
+), st AS MATERIALIZED (
+  -- gtfs_vr_shapes_stop_times(), only for the trips matched.
+  SELECT x.csv_row_number, x.trip_id, x.stop_id, x.stop_sequence, x.shape_dist_traveled,
+         row_number() OVER (PARTITION BY x.trip_id ORDER BY x.stop_sequence, x.csv_row_number) AS st_index,
+         count(*) OVER (PARTITION BY x.trip_id) AS st_count
+  FROM gtfs_v_stop_times x
+  WHERE x.trip_id IN (SELECT j.trip_id FROM jobs j)
 ), job_stops AS MATERIALIZED (
   -- StopPoints.fromStopTimes: rail (route_type 2) first and last stops are large stations (threshold x 4).
   SELECT j.trip_row, j.trip_id, j.shape_id, st.st_index - 1 AS k, st.st_count AS n_st, st.csv_row_number AS st_row,
