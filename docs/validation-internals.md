@@ -111,7 +111,8 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    one goes through the same tokenizer as the whole-text parser. A line where a quoted value runs past its end is
    marked `open`, and then the whole file is parsed by `gtfs_vc_parse_records()` instead (one token stream over the
    text, single-threaded; rare in real feeds). A record is `plain` when its line has only characters from `!` to `~`:
-   none of its values needs trimming or can have a character notice, so those checks skip it.
+   none of its values needs trimming or can have a character notice, so those checks skip it (step 4 counts more
+   lines as plain).
    The records are stored in `gtfs_vc_records` only when a parser needs them: a line is open (the whole-text parser),
    or a line is long enough to hold a value over 4096 chars or more than 512 values (`gtfs_vc_failure`).
    `gtfs_vc_text.records` says which. Otherwise `gtfs_vc_all_records()` parses the lines again each time a step reads

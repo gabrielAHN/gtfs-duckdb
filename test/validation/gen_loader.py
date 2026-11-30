@@ -56,8 +56,13 @@ INVALID = {
     "date": "invalid_date",
 }
 # gtfs_vc_wide_build_<table>() parses the trimmed value with these: the same results as PARSE's, cheaper.
-PARSE_TRIMMED = {**PARSE, "time": "gtfs_vc_wide_time", "float": "gtfs_vc_wide_double", "latitude": "gtfs_vc_wide_double",
-                 "longitude": "gtfs_vc_wide_double"}
+PARSE_TRIMMED = {
+    **PARSE,
+    "time": "gtfs_vc_wide_time",
+    "float": "gtfs_vc_wide_double",
+    "latitude": "gtfs_vc_wide_double",
+    "longitude": "gtfs_vc_wide_double",
+}
 STRING_KINDS = {"text", "id", "url", "timezone"}
 BOUND_TEXT = {"POSITIVE": "positive ", "NON_NEGATIVE": "non-negative ", "NON_ZERO": "non-zero "}
 BOUND_TEST = {"POSITIVE": "<= 0", "NON_NEGATIVE": "< 0", "NON_ZERO": "= 0"}
@@ -234,7 +239,8 @@ def checks(table, c):
         code = "missing_required_field" if c["level"] == "REQUIRED" else "missing_recommended_field"
         # A typed column's raw value is NULL too where its parsed value stands for it (gtfs_vc_wide_build_<table>).
         out.append((f"{raw} IS NULL AND {p} IS NULL" if kind in PARSE else f"{raw} IS NULL", code, ""))
-    # A plain row has only chars from '!' to '~': none of these four notices can apply to it.
+    # A plain row (gtfs_vc_wide_rows) has only chars from ' ' to '~', CRs only at its end and no value starting or
+    # ending with a space (or only chars from '!' to '~'): none of these four notices can apply to it.
     out.append((f"NOT plain AND contains({raw}, chr(65533))", "invalid_character", f", 'fieldValue', {raw}"))
     out.append(
         (
