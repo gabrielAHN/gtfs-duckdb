@@ -125,8 +125,12 @@ CREATE OR REPLACE TEMP TABLE gtfs_v_calendar_dates (
 -- The file being loaded: its decoded text (Java's UTF-8 decoding, U+FFFD for malformed bytes, BOMs stripped), only kept
 -- while gtfs_vc_parse_records or gtfs_vc_failure need it; the line of the first invalid line ending
 -- (LineEndingCheckingInputStream), NULL when every line ends in LF or CRLF; multiline when a quoted value runs past the
--- end of its line.
-CREATE OR REPLACE TEMP TABLE gtfs_vc_text (filename VARCHAR, text VARCHAR, invalid_line_ending_row BIGINT, multiline BOOLEAN);
+-- end of its line; records when gtfs_vc_records holds the records (multiline, or a line long enough for
+-- gtfs_vc_failure), else they are parsed from gtfs_vc_lines as they are read (gtfs_vc_all_records); last_rec the last
+-- record; the header record (gtfs_vc_header_record): its record, line and names.
+CREATE OR REPLACE TEMP TABLE gtfs_vc_text (
+  filename VARCHAR, text VARCHAR, invalid_line_ending_row BIGINT, multiline BOOLEAN, records BOOLEAN, last_rec BIGINT,
+  header_rec BIGINT, header_row BIGINT, header_names VARCHAR[]);
 -- Its lines (the text split on LF), line_no from 1.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_lines (line_no BIGINT, line VARCHAR);
 -- Its CSV records as univocity returns them: kind comment / empty / ws (only whitespace) / row, the line number the
@@ -141,12 +145,13 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_header (column_name VARCHAR, column_index I
 CREATE OR REPLACE TEMP TABLE gtfs_vc_state (has_header BOOLEAN, header_n INTEGER, header_ok BOOLEAN, fail_rec BIGINT);
 -- pos[i]: the 1-based header position of the file's i-th schema column (gtfs_vc_schema().col_ord), NULL if absent.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_pos (pos INTEGER[]);
--- gtfs_vc_wide_<table>: the file's data rows of the header's length, one column per schema column (see
--- gtfs_vc_wide_build_<table> in validate_core.sql).
+-- gtfs_vc_wide_<table>: the file's data rows, one column per schema column (see gtfs_vc_wide_build_<table> in
+-- validate_core.sql).
 -- LOADER-GENERATED-BEGIN (test/validation/gen_loader.py; do not edit)
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_stops (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_stop_id VARCHAR,
   r_stop_code VARCHAR,
   r_stop_name VARCHAR,
@@ -171,6 +176,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_stops (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_pathways (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_pathway_id VARCHAR,
   r_from_stop_id VARCHAR,
   r_to_stop_id VARCHAR,
@@ -193,6 +199,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_pathways (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_routes (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_route_id VARCHAR,
   r_agency_id VARCHAR,
   r_route_short_name VARCHAR,
@@ -217,6 +224,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_routes (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_trips (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_trip_id VARCHAR,
   r_route_id VARCHAR,
   r_service_id VARCHAR,
@@ -239,6 +247,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_trips (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_stop_times (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_trip_id VARCHAR,
   r_arrival_time VARCHAR,
   p_arrival_time INTEGER,
@@ -271,6 +280,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_stop_times (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_shapes (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_shape_id VARCHAR,
   r_shape_pt_lat VARCHAR,
   p_shape_pt_lat DOUBLE,
@@ -283,6 +293,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_shapes (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_calendar (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_service_id VARCHAR,
   r_monday VARCHAR,
   p_monday INTEGER,
@@ -305,6 +316,7 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_calendar (
 CREATE OR REPLACE TEMP TABLE gtfs_vc_wide_calendar_dates (
   csv_row_number BIGINT,
   plain BOOLEAN,
+  row_length INTEGER,
   r_service_id VARCHAR,
   r_date VARCHAR,
   p_date DATE,

@@ -85,8 +85,9 @@ All are TEMP tables, recreated empty by `validate_schema.sql` on every run.
 - `gtfs_validation_generic_notices(code, notice)`: notices from the core group.
 - `gtfs_validation_notices(code, severity, filename, csv_row_number, notice)`: the result, filled by `validate_finish.sql`.
 - `gtfs_vc_*`: the loader's working tables (the lines, records, header, wide rows and notices of the file being
-  loaded, see below). `validate_load.sql` replaces the large ones with empty tables as soon as it has used them;
-  `validate_finish.sql` empties the rest.
+  loaded, see below). `gtfs_vc_records` is usually left empty (step 2 below). `validate_load.sql` replaces the large
+  ones with empty tables right after their last reader, which frees them where each statement commits (DuckDB v1.4);
+  in one transaction (v2.0) only writing less helps. `validate_finish.sql` empties the rest.
 - `gtfs_v_<table>` for the 8 files: the entities. Columns: `csv_row_number BIGINT` and every field of the Java schema
   (`test/validation/typed_schema.json`, generated from `Gtfs*Schema.java`).
 
@@ -96,17 +97,26 @@ All are TEMP tables, recreated empty by `validate_schema.sql` on every run.
 so DuckDB spreads it over all threads; a step over the whole text in one row would run on one thread.
 
 1. `gtfs_vc_lines`: the file decoded as Java decodes it (U+FFFD for malformed UTF-8, BOMs stripped) and split on LF.
-2. `gtfs_vc_records` from `gtfs_vc_line_records()`: one record per line. A line without a quote splits on commas; a
-   line with one goes through the same tokenizer as the whole-text parser. A line where a quoted value runs past its
-   end is marked `open`, and then the whole file is parsed by `gtfs_vc_parse_records()` instead (one token stream
-   over the text, single-threaded; rare in real feeds). A record is `plain` when its line has only characters from
-   `!` to `~`: none of its values needs trimming or can have a character notice, so those checks skip it.
-3. The header, its notices and `gtfs_vc_pos` (each schema column's position in the header).
-4. `gtfs_vc_wide_<table>` from `gtfs_vc_wide_build_<table>()`: one row per data row of the header's length, with the raw
-   value `r_<column>` of every schema column (NULL when the header lacks it) and, for typed columns, the value Java
-   parses, `p_<column>`.
-5. Row-length notices, then `gtfs_vc_cell_notices_<table>()` (RowParser and DefaultFieldValidator checks, one column
-   at a time) and the entities, `gtfs_vc_entities_<table>()`.
+2. Records: `gtfs_vc_line_records()` gives one record per line. A line without a quote splits on commas; a line with
+   one goes through the same tokenizer as the whole-text parser. A line where a quoted value runs past its end is
+   marked `open`, and then the whole file is parsed by `gtfs_vc_parse_records()` instead (one token stream over the
+   text, single-threaded; rare in real feeds). A record is `plain` when its line has only characters from `!` to `~`:
+   none of its values needs trimming or can have a character notice, so those checks skip it.
+   The records are stored in `gtfs_vc_records` only when a parser needs them: a line is open (the whole-text parser),
+   or a line is long enough to hold a value over 4096 chars or more than 512 values (`gtfs_vc_failure`).
+   `gtfs_vc_text.records` says which. Otherwise `gtfs_vc_all_records()` parses the lines again each time a step reads
+   them, which costs less than writing them: the records took 1.5 GiB for Paris's `stop_times.txt`, more than the
+   lines.
+3. The header record (found once and kept in `gtfs_vc_text`, parsing only the first line that is neither empty nor a
+   comment), its notices and `gtfs_vc_pos` (each schema column's position in the header).
+4. `gtfs_vc_wide_<table>` from `gtfs_vc_wide_build_<table>()`: one row per data row, with `row_length` (NULL when the
+   row has the header's length, 0 for an empty row), the raw value `r_<column>` of every schema column (NULL when the
+   header lacks it) and, for typed columns, the value Java parses, `p_<column>`. A typed column keeps its raw value only
+   where a notice reads it: the row is not plain, or the value does not parse. That NULL saves the text of most times,
+   numbers and dates.
+   The lines and records have no reader after this step and are replaced with empty tables.
+5. Row-length notices (from `row_length`), then `gtfs_vc_cell_notices_<table>()` (RowParser and DefaultFieldValidator
+   checks, one column at a time, on rows of the header's length) and the entities, `gtfs_vc_entities_<table>()`.
 
 The three per-table macros and the `gtfs_vc_wide_<table>` tables are generated from `gtfs_vc_schema()` by
 `python3 test/validation/gen_loader.py` (between the `LOADER-GENERATED` lines); after changing the schema, rerun it.

@@ -181,6 +181,82 @@ class LoaderTest(unittest.TestCase):
                     self.assertEqual((rows["calendar.txt"], rows["calendar_dates.txt"]), (n + 1, n))
 
 
+def run_partial(feed, table, stop_at, queries, bin):
+    """Runs the emulated PRAGMA's statements up to the text `stop_at` of `table`'s load section (the whole section when
+    stop_at is None), then `queries` ({name: SQL}) in the same transaction, and returns {name: rows}."""
+    parts = harness.pragma_sql(feed, harness.DEFAULT_DATE)
+    index = 2 + harness.FILES.index(table)
+    load = parts[index]
+    load = load[: load.index(stop_at)] if stop_at else load
+    with tempfile.TemporaryDirectory(prefix="gtfs-partial-") as tmp:
+        copies = [
+            f"COPY ({sql}) TO {harness.quote(os.path.join(tmp, name + '.json'))} (FORMAT JSON, ARRAY true);"
+            for name, sql in queries.items()
+        ]
+        body = parts[:index] + [load] + copies
+        if harness.pragma_in_one_transaction(bin):
+            body = ["BEGIN TRANSACTION;"] + body + ["COMMIT;"]
+        script = [harness.section("validate_schema")] + [harness.section(s) for s in harness.MACRO_SECTIONS] + body
+        path = os.path.join(tmp, "script.sql")
+        Path(path).write_text("\n".join(script))
+        env = {k: v for k, v in os.environ.items() if k != "AI_AGENT"}
+        proc = subprocess.run(
+            [bin, "-bail", "-batch", ":memory:", "-c", f".read {path}"], capture_output=True, text=True, env=env, cwd=tmp
+        )
+        if proc.returncode != 0 or "Error" in proc.stderr:
+            raise RuntimeError(f"{bin} failed ({proc.returncode}): {proc.stderr.strip()[-4000:]}")
+        return {name: json.loads(Path(tmp, name + ".json").read_text() or "[]") for name in queries}
+
+
+class LoaderMemoryTest(unittest.TestCase):
+    # The load section writes as little as it can (DuckDB v2.0 frees nothing before the PRAGMA's end) and empties each
+    # large working table after its last reader (where each statement commits, that frees it).
+
+    def feeds(self, tmp):
+        """base; base whose stops.txt has a quoted value spanning lines (the whole-text parser); base whose stops.txt
+        has a value of 5000 chars (csv_parsing_failed reads the records)."""
+        base = harness.materialize("base", Path(tmp) / "base")
+        multiline = harness.materialize("base", Path(tmp) / "multiline")
+        with open(multiline / "stops.txt", "a") as f:
+            f.write('S9,"two\nlines",40.7,-74.0\n')
+        long = harness.materialize("base", Path(tmp) / "long")
+        with open(long / "stops.txt", "a") as f:
+            f.write("S9," + "x" * 5000 + ",40.7,-74.0\n")
+        return {"base": base, "multiline": multiline, "long": long}
+
+    def test_records_are_stored_only_when_a_parser_needs_them(self):
+        queries = {
+            "state": "SELECT records, multiline, (SELECT count(*) FROM gtfs_vc_records) AS stored, "
+            "(SELECT count(*) FROM gtfs_vc_lines) AS lines FROM gtfs_vc_text"
+        }
+        expected = {"base": (False, False), "multiline": (True, True), "long": (True, False)}
+        with tempfile.TemporaryDirectory() as tmp:
+            feeds = self.feeds(tmp)
+            self.assertIn("stop_id,stop_name", (feeds["base"] / "stops.txt").read_text())
+            for bin_ in harness.duckdb_bins():
+                for name, feed in feeds.items():
+                    with self.subTest(feed=name, bin=bin_):
+                        out = run_partial(feed, "stops", "INSERT INTO gtfs_vc_wide_stops", queries, bin_)
+                        [row] = out["state"]
+                        self.assertEqual((row["records"], row["multiline"]), expected[name])
+                        self.assertEqual(row["stored"] > 0, expected[name][0])
+                        self.assertGreater(row["lines"], 0)
+
+    def test_load_section_leaves_its_large_working_tables_empty(self):
+        tables = ["gtfs_vc_lines", "gtfs_vc_records", "gtfs_vc_wide_stops"]
+        sql = " UNION ALL ".join(f"SELECT '{t}' AS t, count(*) AS n FROM {t}" for t in tables)
+        sql += " UNION ALL SELECT 'gtfs_vc_text.text', count(text) FROM gtfs_vc_text"
+        sql += " UNION ALL SELECT 'gtfs_v_stops', count(*) FROM gtfs_v_stops"
+        with tempfile.TemporaryDirectory() as tmp:
+            for bin_ in harness.duckdb_bins():
+                for name, feed in self.feeds(tmp).items():
+                    with self.subTest(feed=name, bin=bin_):
+                        out = run_partial(feed, "stops", None, {"left": sql}, bin_)
+                        left = {r["t"]: r["n"] for r in out["left"]}
+                        self.assertGreater(left.pop("gtfs_v_stops"), 0)
+                        self.assertEqual(left, {t: 0 for t in tables + ["gtfs_vc_text.text"]})
+
+
 class PipelineTest(unittest.TestCase):
     def test_summary_and_files_are_reported(self):
         with tempfile.TemporaryDirectory() as tmp:

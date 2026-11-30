@@ -25,18 +25,27 @@ FROM (SELECT string_split(CASE WHEN TRY(decode(content)) IS NOT NULL THEN TRY(de
       FROM read_blob({{PATH}}));
 UPDATE gtfs_vc_lines SET line = regexp_replace(line, '^\x{FEFF}\x{FEFF}?', '')
 WHERE line_no = 1 AND starts_with(line, chr(65279));
-INSERT INTO gtfs_vc_records SELECT * FROM gtfs_vc_line_records();
-INSERT INTO gtfs_vc_text SELECT {{FILE}}, NULL, gtfs_vc_invalid_line_ending_row(),
-  EXISTS (SELECT 1 FROM gtfs_vc_records WHERE kind = 'open');
+-- The records are stored only when a quoted value spans lines (the whole-text parser replaces them) or a line is long
+-- enough to hold a value over 4096 chars or more than 512 values (gtfs_vc_failure reads them). Otherwise every later
+-- step parses the lines as it reads them (gtfs_vc_all_records), so the records are never written.
+INSERT INTO gtfs_vc_text
+SELECT {{FILE}}, NULL, gtfs_vc_invalid_line_ending_row(), open_line,
+  open_line OR EXISTS (SELECT 1 FROM gtfs_vc_lines WHERE strlen(line) > 4096
+                         OR (strlen(line) >= 512 AND strlen(line) - strlen(replace(line, ',', '')) >= 512)),
+  NULL, NULL, NULL, NULL
+FROM (SELECT EXISTS (SELECT 1 FROM gtfs_vc_line_records() WHERE kind = 'open') AS open_line);
+INSERT INTO gtfs_vc_records SELECT * FROM gtfs_vc_line_records() WHERE (SELECT records AND NOT multiline FROM gtfs_vc_text);
 -- The whole text, only for a quoted value spanning lines or a record the parser fails on (rare). The condition sits
 -- inside the subquery: DuckDB computes an uncorrelated subquery even when the UPDATE matches no row.
 UPDATE gtfs_vc_text SET text = (
   SELECT string_agg(l.line, chr(10) ORDER BY l.line_no) FROM gtfs_vc_lines l
   WHERE gtfs_vc_text.multiline
     OR EXISTS (SELECT 1 FROM gtfs_vc_records r WHERE r.kind = 'row' AND (r.max_len > 4096 OR len(r.fields) > 512)));
-CREATE OR REPLACE TEMP TABLE gtfs_vc_lines (line_no BIGINT, line VARCHAR);
-DELETE FROM gtfs_vc_records WHERE (SELECT multiline FROM gtfs_vc_text);
 INSERT INTO gtfs_vc_records SELECT * FROM gtfs_vc_parse_records();
+UPDATE gtfs_vc_text SET last_rec = greatest((SELECT max(rec_no) FROM gtfs_vc_records),
+  (SELECT max(line_no) FROM gtfs_vc_lines WHERE NOT gtfs_vc_text.records));
+UPDATE gtfs_vc_text SET header_rec = h.rec_no, header_row = h.csv_row_number, header_names = h.names
+FROM gtfs_vc_find_header_record() h;
 CREATE OR REPLACE TEMP TABLE gtfs_vc_fail AS SELECT * FROM gtfs_vc_failure();
 UPDATE gtfs_vc_text SET text = NULL WHERE text IS NOT NULL;
 INSERT INTO gtfs_validation_generic_notices SELECT 'csv_parsing_failed', notice FROM gtfs_vc_fail;
@@ -57,10 +66,15 @@ FROM gtfs_vc_schema() s
 LEFT JOIN (SELECT column_name, min(column_index) AS column_index FROM gtfs_vc_header GROUP BY column_name) h
   USING (column_name)
 WHERE s.filename = {{FILE}};
+-- Every data row, with its length when it is not the header's. The lines and records have no later reader.
 INSERT INTO gtfs_vc_wide_{{TABLE}} SELECT * FROM gtfs_vc_wide_build_{{TABLE}}();
-INSERT INTO gtfs_vc_notices SELECT * FROM gtfs_vc_row_length_notices({{FILE}});
+CREATE OR REPLACE TEMP TABLE gtfs_vc_lines (line_no BIGINT, line VARCHAR);
 CREATE OR REPLACE TEMP TABLE gtfs_vc_records (
   rec_no BIGINT, csv_row_number BIGINT, kind VARCHAR, fields VARCHAR[], max_len BIGINT, plain BOOLEAN);
+INSERT INTO gtfs_vc_notices
+SELECT w.csv_row_number, gtfs_vc_row_length_code(w.row_length),
+  gtfs_vc_row_length_notice({{FILE}}, w.csv_row_number, w.row_length, s.header_n), w.row_length <> 0
+FROM gtfs_vc_wide_{{TABLE}} w, gtfs_vc_state s WHERE w.row_length IS NOT NULL;
 INSERT INTO gtfs_vc_notices SELECT * FROM gtfs_vc_cell_notices_{{TABLE}}();
 INSERT INTO gtfs_v_{{TABLE}} SELECT * FROM gtfs_vc_entities_{{TABLE}}();
 -- Its last use in this PRAGMA (validate_schema.sql replaces it, naming its columns, before the next one fills it).
