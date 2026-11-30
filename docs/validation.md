@@ -56,6 +56,29 @@ use. If automatic loading is turned off, run `LOAD json;` first.
 From the command line, [GTFS Tools](https://github.com/gabrielAHN/gtfs-tools) runs it on a zip, a folder or a URL:
 `gtfs-tools validate feed.zip`.
 
+## Speed
+
+With GTFS Tools' 2 threads, validation takes about as long as the official validator's command line, or less. Measured
+on a Mac (Apple M4, 10 cores, 16 GB) as the median of 3 runs: the statements of `gtfs_validate_sql` run one by one in
+the DuckDB v2.0.0 CLI on the unzipped feed with `memory_limit='4096MB'`, at 2 threads and at 1; the official validator
+(8.0.2-SNAPSHOT, Java 17) runs on the zip with its default of 1 thread.
+
+| Feed | stop_times.txt | 2 threads | 1 thread | Official validator |
+|---|---|---|---|---|
+| BART | 4 MB | 1.1 s | 1.1 s | 1.3 s |
+| New York City Subway | 37 MB | 1.7 s | 2.3 s | 2.2 s |
+| San Diego MTS | 69 MB | 3.2 s | 4.2 s | 3.3 s |
+| New York City Subway (Mobility Database mdb-511) | 141 MB | 3.5 s | 5.4 s | 4.3 s |
+| MTA Brooklyn bus | 155 MB | 4.1 s | 6.2 s | 5.2 s |
+| MBTA | 252 MB | 7.7 s | 13.1 s | 8.7 s |
+| Chicago CTA | 362 MB | 11.8 s | 22.4 s | 12.4 s |
+| Budapest BKK | 380 MB | 12.0 s | 20.3 s | 10.5 s |
+| Paris IDFM | 809 MB | 18.5 s | 33.2 s | 20.4 s |
+
+The official validator's one thread is not the only one its process runs: Java compiles and collects garbage on
+others. Its process uses about as much CPU time as `gtfs_validate` does on 2 threads: 32.7 s and 33.0 s on Paris,
+20.3 s and 21.2 s on Budapest, 19.1 s and 21.2 s on Chicago.
+
 ## Memory
 
 Each file is read whole. DuckDB v2.0 runs the whole PRAGMA as one transaction, so it keeps everything it loads until
@@ -92,11 +115,11 @@ the 150 MB file runs out of memory at 2 GB on one thread too. Use DuckDB v2.0 fo
 
 With the browser's limits (DuckDB 1.4.3, `SET threads=1`, `memory_limit='3.1GiB'`, no temp directory, each statement
 its own transaction), the MTA Brooklyn bus feed (155 MB `stop_times.txt`, 2.4 million rows, 58,357 trips) validates in
-14.7 s with a 1.8 GiB peak. It used to run out of memory in the duplicate-trips rule; the travel-speed rule and the
-stop-to-shape matching ran out of memory on their own too. Each stop_times rule now peaks at 1.7 GiB or less, the
-0.4 GiB of loaded tables included (travel speed 1.6 GiB, stop-to-shape matching 0.9 GiB, duplicate trips 0.7 GiB).
-On DuckDB v2.0 with GTFS Tools' settings (2 threads, `memory_limit='4096MB'`), the rules section takes 4.5 s instead
-of 7.1 s on that feed and 1.6 s instead of 2.3 s on New York City's.
+8.1 s with a 2.1 GiB peak. It used to run out of memory in the duplicate-trips rule; the travel-speed rule and the
+stop-to-shape matching ran out of memory on their own too. Each stop_times rule now peaks at 1.0 GiB or less, the
+0.4 GiB of loaded tables included (stop-to-shape matching 1.0 GiB, travel speed 0.8 GiB, arrival and departure times
+0.6 GiB). On DuckDB v2.0 with GTFS Tools' settings (2 threads, `memory_limit='4096MB'`), the rules section takes 2.2 s
+on that feed and 0.7 s on New York City's.
 
 For large feeds on DuckDB v2.0, run the statements one by one instead of the PRAGMA (next section).
 
