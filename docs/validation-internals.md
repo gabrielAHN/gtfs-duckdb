@@ -107,12 +107,14 @@ All are TEMP tables, recreated empty by `validate_schema.sql` on every run.
 so DuckDB spreads it over all threads; a step over the whole text in one row would run on one thread.
 
 1. `gtfs_vc_lines`: the file decoded as Java decodes it (U+FFFD for malformed UTF-8, BOMs stripped) and split on LF.
-2. Records: `gtfs_vc_line_records()` gives one record per line. A line without a quote splits on commas; a line with
-   one goes through the same tokenizer as the whole-text parser. A line where a quoted value runs past its end is
-   marked `open`, and then the whole file is parsed by `gtfs_vc_parse_records()` instead (one token stream over the
-   text, single-threaded; rare in real feeds). A record is `plain` when its line has only characters from `!` to `~`:
-   none of its values needs trimming or can have a character notice, so those checks skip it (step 4 counts more
-   lines as plain).
+2. Records: `gtfs_vc_line_records()` gives one record per line. A line without a quote splits on commas. A line whose
+   quoted values hold no quote and whose other values need no trimming is split at its quotes, as
+   `gtfs_vc_wide_rows()` splits it (step 4): every quoted value of such a line ends on it, so it is never open. Only
+   the other quoted lines go through the same tokenizer as the whole-text parser. A line where a quoted value runs
+   past its end is marked `open`, and then the whole file is parsed by `gtfs_vc_parse_records()` instead (one token
+   stream over the text, single-threaded; rare in real feeds). A record is `plain` when its line has only characters
+   from `!` to `~`: none of its values needs trimming or can have a character notice, so those checks skip it (step 4
+   counts more lines as plain).
    The records are stored in `gtfs_vc_records` only when a parser needs them: a line is open (the whole-text parser),
    or a line is long enough to hold a value over 4096 chars or more than 512 values (`gtfs_vc_failure`).
    `gtfs_vc_text.records` says which. Otherwise `gtfs_vc_all_records()` parses the lines again each time a step reads
@@ -133,10 +135,18 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    notice either (all of the Chicago CTA feed's 5.8 million `stop_times` lines; half of them before). `trimmed` says
    every value is already trimmed, so typed values are parsed without trimming them again, with
    `gtfs_vc_wide_time` (an `INTERVAL` cast: the same seconds as `gtfs_vc_time` for each of the 3,996,000 texts its
-   pattern matches, on v2.0.0 and v1.4.3) and `gtfs_vc_wide_double`.
+   pattern matches, on v2.0.0 and v1.4.3), `gtfs_vc_wide_double` (a plain decimal number is cast after one regex,
+   not two) and `gtfs_vc_wide_int` for integers and enums (one digit through `ascii()`, two to nine digits through a
+   `GLOB` and a cast, anything else through `gtfs_vc_int`).
    The lines and records have no reader after this step and are replaced with empty tables.
-5. Row-length notices (from `row_length`), then `gtfs_vc_cell_notices_<table>()` (RowParser and DefaultFieldValidator
-   checks, one column at a time, on rows of the header's length) and the entities, `gtfs_vc_entities_<table>()`.
+5. Row-length notices (from `row_length`), then `gtfs_vc_cell_notices_<table>()`: the RowParser and
+   DefaultFieldValidator checks on rows of the header's length. Its scan keeps every row that can have a notice, and
+   some that cannot, with cheap tests: for a row that is not plain, one regexp over its ids joined by `,`, one over its
+   texts joined by U+FFFF, and a test of the first and last character of each typed value (a parsed value holds no
+   U+FFFD, LF or CR). Only the rows kept get the exact checks, all in one `unnest([CASE ... END, ...])` that writes
+   each check once; a `UNION ALL` of one branch per check (16 to 80 per table) cost about 60 ms of planning per file,
+   even for a 14-row `routes.txt`. Then the entities, `gtfs_vc_entities_<table>()`. It trims values only in rows that
+   have a `leading_or_trailing_whitespaces` notice, since `gtfs_vc_trim` changes no other value.
 
 The three per-table macros and the `gtfs_vc_wide_<table>` tables are generated from `gtfs_vc_schema()` by
 `python3 test/validation/gen_loader.py` (between the `LOADER-GENERATED` lines); after changing the schema, rerun it.
@@ -149,6 +159,9 @@ DuckDB details the loader depends on:
   not. Write `TRY(decode(x))` in both the condition and the branch: DuckDB computes a repeated subexpression once,
   before the `CASE`, so a bare `decode(x)` in the branch throws on invalid UTF-8.
 - An `UPDATE ... SET c = (uncorrelated subquery) WHERE false` still computes the subquery; put the condition inside it.
+- In a projection, DuckDB computes both sides of an `OR` for every row (in a `WHERE` it stops at the first true one).
+  Put a cheap test in an earlier `WHEN`: `gtfs_vc_line_records()` tests `ascii(line) > 32` before its whitespace
+  regex, which `OR` ran on every line.
 - On DuckDB v1.4 a `DELETE` keeps the table's memory; `CREATE OR REPLACE TEMP TABLE t (columns)` frees it, and macros
   that read `t` still work afterwards.
 - Never refill a table that was replaced `AS SELECT` in the same transaction: on DuckDB v2.0.0, an `INSERT ... SELECT`
@@ -254,7 +267,10 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
   browser's 3.1 GiB) and never a shared view of every stop_times column with a window over all of them. Restrict the
   expensive part to the trips that can be reported (for example, travel speed pairs far stops only for the end stops
   that some earlier departure could reach too fast, and not at all in a group of trips whose stop times bound every
-  pair's speed below the limit).
+  pair's speed below the limit). On a trip where every stop time has a location, an arrival and a departure, each
+  consecutive pair is a stop time and the one before it, whose distance the far-stop part has already computed (same
+  expression, same two points), so travel speed reads those notices from it; only the other trips walk their stop
+  times.
 - Do no more work than the Java validator does, and less where SQL allows. Java sorts each trip's stop times once,
   while loading, and finds duplicate keys while it builds each table's index; a SQL rule sorts again. So find the
   rows or trips that can produce a notice first, without a sort (a hash aggregate of counts or of sums of hashes per
@@ -264,13 +280,25 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
 - A hash only selects candidates: DuckDB's `hash()` collides (in the Paris feed, 81 pairs of `trip_id` values such
   as `...CRL12025_94_47389424` and `...CRL12025_93_47389454` share a hash, on v2.0.0 and v1.4.3), so compare the real
   values before reporting.
-- To take the first or last row of a group, use `arg_min`/`arg_max` with a struct key that holds the window's order
-  (ties and NULLs included), not `row_number() = 1`.
+- To take the first or last row of a group, use `arg_min`/`arg_max` with a key that holds the window's order (ties and
+  NULLs included), not `row_number() = 1`. A struct key works; a HUGEINT or BIGINT that packs the same order costs
+  less (block overlaps and trip headsigns use one). `arg_min` skips a row whose argument is NULL; when that row can be
+  the answer, use `arg_min_null`.
+- A trip whose rows are contiguous in the file, with the same `stop_sequence - csv_row_number` on each, is already in
+  order: `count`, `min` and `max` settle it without a list or a window. Block order builds lists only for the other
+  trips (4% of the Paris feed's stop times).
+- Never apply `list_reduce`, or any lambda over a `list_prepend`, directly to an aggregate's `list()` output: on DuckDB
+  v1.4.3 and v2.0 it ran about 10 times slower than the same reduce over lists that went through an `ORDER BY` or a
+  stored table first (stop-to-shape matching's findBestMatches steps on the CTA feed: 3.5 s, against 0.35 s after an
+  `ORDER BY` and 0.18 s from a table). `gtfs_vr_shapes_stop_matching` builds the lists in a CTE ordered by trip and
+  reduces them in a `MATERIALIZED` one.
 - For geometry within a distance, join plain-column grid cells and filter by a bounding ball. Stop-to-shape matching
   cuts each shape segment into pieces one 500 m cell of the unit sphere long and looks a stop up in the cells within
   the matching distance, instead of pairing every stop with every segment of its shape (61 million pairs on the Paris
   feed). Only a stop with no segment within that distance, and a segment over 50 cells long, meet every segment or
-  stop of their shape.
+  stop of their shape. As in Java (`tripHash`), only the first trip of each shape and stop pattern is matched. The
+  pattern lists each stop's `hash(stop_id)` instead of its `stop_id` when no two stop_ids of `stop_times.txt` share a
+  hash, which the rule checks first, and the `stop_id`s otherwise (Paris, 1 thread: 1.3 s instead of 2.2 s).
 - DuckDB v1.4.3 plans an ASOF join as a nested loop when it underestimates the probe side (2.9 s on the San Diego
   feed). When the joined value never decreases along the key (a shape's distance traveled along its points), a running
   maximum over the union of both sides, sorted by the key, gives the same rows.
