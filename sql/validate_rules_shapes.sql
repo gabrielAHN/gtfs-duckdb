@@ -264,28 +264,48 @@ WITH pts AS MATERIALIZED (
   FROM stop_first s0
   LEFT JOIN stop_first s1 ON s1.stop_id = s0.parent_station
   LEFT JOIN stop_first s2 ON s2.stop_id = s1.parent_station
-), pat AS (
+), stop_hash AS MATERIALIZED (
+  -- Whether hash(stop_id) tells every stop_id of stop_times.txt apart (it almost always does).
+  SELECT count(*) = count(DISTINCT hash(s)) AS exact
+  FROM (SELECT DISTINCT coalesce(stop_id, '') AS s FROM gtfs_v_stop_times)
+), pat_h AS (
   -- Each trip's (stop_id, shape_dist_traveled) list in stop_sequence order. list_sort over the unordered list: a
-  -- list(... ORDER BY ...) aggregate keeps a sort state per trip and ran out of memory on large feeds.
+  -- list(... ORDER BY ...) aggregate keeps a sort state per trip and ran out of memory on large feeds. The stop_id
+  -- is carried as its hash, which is exact when stop_hash says so: fixed-width elements are faster to collect and
+  -- group (Paris, 1 thread: 1.3 s instead of 2.2 s for first_trips).
+  SELECT x.trip_id,
+         list_transform(list_sort(list({'q': x.stop_sequence, 'r': x.csv_row_number, 'h': hash(coalesce(x.stop_id, '')),
+                                        'd': coalesce(x.shape_dist_traveled, 0.0)}), 'ASC', 'NULLS LAST'),
+                        lambda e: {'h': e.h, 'd': e.d}) AS pattern
+  FROM gtfs_v_stop_times x GROUP BY x.trip_id
+), pat_s AS (
+  -- The same with the stop_id itself, only read when two stop_ids share a hash.
   SELECT x.trip_id,
          list_transform(list_sort(list({'q': x.stop_sequence, 'r': x.csv_row_number, 's': coalesce(x.stop_id, ''),
                                         'd': coalesce(x.shape_dist_traveled, 0.0)}), 'ASC', 'NULLS LAST'),
                         lambda e: {'s': e.s, 'd': e.d}) AS pattern
-  FROM gtfs_v_stop_times x GROUP BY x.trip_id
-), shape_trips AS (
-  SELECT t.csv_row_number AS trip_row, coalesce(t.trip_id, '') AS trip_id, coalesce(t.shape_id, '') AS shape_id,
-         coalesce(t.route_id, '') AS route_id, p.pattern
+  FROM gtfs_v_stop_times x WHERE NOT (SELECT exact FROM stop_hash) GROUP BY x.trip_id
+), first_trips AS (
+  -- tripHash: the first trip (trips.txt order) of each shape and stop pattern.
+  SELECT min(t.csv_row_number) AS trip_row
   FROM gtfs_v_trips t
   JOIN shapes s ON s.shape_id = coalesce(t.shape_id, '')
-  JOIN pat p ON p.trip_id = coalesce(t.trip_id, '')
-), first_trips AS (
-  SELECT min(trip_row) AS trip_row FROM shape_trips GROUP BY shape_id, pattern
+  JOIN pat_h p ON p.trip_id = coalesce(t.trip_id, '')
+  WHERE (SELECT exact FROM stop_hash)
+  GROUP BY coalesce(t.shape_id, ''), p.pattern
+  UNION ALL
+  SELECT min(t.csv_row_number) AS trip_row
+  FROM gtfs_v_trips t
+  JOIN shapes s ON s.shape_id = coalesce(t.shape_id, '')
+  JOIN pat_s p ON p.trip_id = coalesce(t.trip_id, '')
+  GROUP BY coalesce(t.shape_id, ''), p.pattern
 ), jobs AS MATERIALIZED (
-  SELECT t.trip_row, t.trip_id, t.shape_id, r.route_type
+  SELECT t.csv_row_number AS trip_row, coalesce(t.trip_id, '') AS trip_id, coalesce(t.shape_id, '') AS shape_id,
+         r.route_type
   FROM first_trips f
-  JOIN shape_trips t ON t.trip_row = f.trip_row
+  JOIN gtfs_v_trips t ON t.csv_row_number = f.trip_row
   JOIN (SELECT DISTINCT ON (route_id) route_id, route_type FROM gtfs_v_routes WHERE route_id IS NOT NULL
-        ORDER BY route_id, csv_row_number) r ON r.route_id = t.route_id
+        ORDER BY route_id, csv_row_number) r ON r.route_id = coalesce(t.route_id, '')
 ), st AS MATERIALIZED (
   -- gtfs_vr_shapes_stop_times(), only for the trips matched.
   SELECT x.csv_row_number, x.trip_id, x.stop_id, x.stop_sequence, x.shape_dist_traveled,
@@ -616,9 +636,11 @@ WITH pts AS MATERIALIZED (
   WINDOW w AS (PARTITION BY s.trip_row, s.mode ORDER BY s.k)
 ), single_fail AS (
   SELECT trip_row, mode, min(k) FILTER (WHERE prev_g > m.g) AS fail_k FROM single_steps GROUP BY trip_row, mode
-), dp AS (
+), dp_lists AS (
+  -- Each (trip, mode)'s steps for findBestMatches. The ORDER BY is for speed: list_reduce over the lists as the
+  -- aggregate returns them was ten times slower (CTA: 3.5 s instead of 0.35 s, DuckDB 1.4.3 and 2.0).
   SELECT s.trip_row, s.mode,
-         list_reduce(list_prepend(
+         list_prepend(
            {'k': -1::BIGINT, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[],
             'assigns': [{'score': 0.0::DOUBLE, 'maxg': 0.0::DOUBLE, 'last': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
                          'far': []::STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[]}],
@@ -626,11 +648,13 @@ WITH pts AS MATERIALIZED (
            list({'k': s.k::BIGINT, 'cands': s.mcands,
                  'assigns': []::STRUCT(score DOUBLE, maxg DOUBLE, last STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
                                        far STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[])[],
-                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)} ORDER BY s.k)),
-           lambda acc, el: gtfs_vr_shapes_assign_step(acc, el)) AS r
+                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)} ORDER BY s.k)) AS steps
   FROM stops_scope s
   JOIN dp_groups dg ON dg.trip_row = s.trip_row AND dg.mode = s.mode AND NOT dg.single
   GROUP BY s.trip_row, s.mode
+  ORDER BY s.trip_row, s.mode
+), dp AS MATERIALIZED (
+  SELECT trip_row, mode, list_reduce(steps, lambda acc, el: gtfs_vr_shapes_assign_step(acc, el)) AS r FROM dp_lists
 ), order_problems AS (
   SELECT trip_row, mode, 1 AS phase, r.fail AS k, 'order' AS kind, r.fm AS m, 0 AS cnt, r.pm AS pm
   FROM dp WHERE r.fail IS NOT NULL
