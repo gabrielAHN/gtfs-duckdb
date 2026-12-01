@@ -286,33 +286,33 @@ WHERE g.e.start_window IS NULL AND g.e.end_window IS NULL
 
 -- StopTimeArrivalAndDepartureTimeValidator: stop_time_with_only_arrival_or_departure_time,
 -- stop_time_with_arrival_before_previous_departure_time (against the last earlier stop time with a departure).
--- Only the candidate trips are windowed: a trip with a stop time without departure, or two stop times with the same
--- coalesce(stop_sequence, 0), or whose stop times in stop order have an arrival before the previous one's departure
--- (with every departure present, the previous stop time is the one with a departure). Each stop time is packed into
--- one HUGEINT, (coalesce(stop_sequence, 0) + 2^31, arrival + 2^31, departure + 2^31), 64 + 32 + 32 bits, so
--- list_sort orders a trip's stop times by the window's key with no sort of the file whenever their stop_sequences
--- are distinct (equal ones end up next to each other); an absent arrival is packed as the largest arrival, which is
--- never before a departure.
-CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure_entry(p_sequence, p_arrival, p_departure) AS (
-  (coalesce(p_sequence, 0)::HUGEINT + 2147483648) * 18446744073709551616
-  + ((coalesce(p_arrival, 2147483647)::BIGINT + 2147483648)::UBIGINT * 4294967296
-     + (coalesce(p_departure, 0)::BIGINT + 2147483648)::UBIGINT)
+-- Only the candidate trips are windowed: a trip with a stop time without departure, or a csv_row_number outside
+-- [0, 2^32), or whose stop times in stop order have an arrival before the previous one's departure (with every
+-- departure present, the previous stop time is the one with a departure). Each stop time is packed into one HUGEINT,
+-- (coalesce(stop_sequence, 0), csv_row_number, arrival + 2^31, departure + 2^31), 32 bits each, so list_sort orders
+-- a trip's stop times by the window's key with no sort of the file; an absent arrival is packed as the largest
+-- arrival, which is never before a departure.
+CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure_entry(p_sequence, p_row, p_arrival, p_departure) AS (
+  coalesce(p_sequence, 0)::HUGEINT * 79228162514264337593543950336
+  + CASE WHEN p_row BETWEEN 0 AND 4294967295 THEN p_row ELSE 0 END::HUGEINT * 18446744073709551616
+  + (coalesce(p_arrival, 2147483647)::HUGEINT + 2147483648) * 4294967296
+  + (coalesce(p_departure, 0)::BIGINT + 2147483648)
 );
 
 CREATE OR REPLACE MACRO gtfs_vr_stoptimes_arrival_departure() AS TABLE
 WITH cand AS MATERIALIZED (
   SELECT c.trip_id FROM (
-    SELECT s.trip_id, count(s.departure_time) < count(*) AS always,
-      list_sort(list(gtfs_vr_stoptimes_arrival_departure_entry(s.stop_sequence, s.arrival_time, s.departure_time)))
-        AS l
+    SELECT s.trip_id,
+      count(s.departure_time) < count(*) OR bool_or(NOT s.csv_row_number BETWEEN 0 AND 4294967295) AS always,
+      list_sort(list(gtfs_vr_stoptimes_arrival_departure_entry(
+        s.stop_sequence, s.csv_row_number, s.arrival_time, s.departure_time))) AS l
     FROM gtfs_v_stop_times s
     WHERE gtfs_validation_parsed(['stop_times.txt'])
     GROUP BY s.trip_id
   ) c
   WHERE c.always
      OR list_bool_or(list_transform(range(2, len(c.l) + 1),
-                                    lambda i: (c.l[i] >> 64) = (c.l[i - 1] >> 64)
-                                              OR ((c.l[i] >> 32) & 4294967295) < (c.l[i - 1] & 4294967295)))
+                                    lambda i: ((c.l[i] >> 32) & 4294967295) < (c.l[i - 1] & 4294967295)))
 ),
 st AS (
   SELECT x.trip_id, x.csv_row_number, x.arrival_time,
