@@ -280,7 +280,7 @@ def checks(table, c):
     if kind == "enum":
         out.append(
             (
-                f"gtfs_validation_enum_name('{c['java_type']}', {p}) = 'UNRECOGNIZED'",
+                enum_unrecognized(c["java_type"], p),
                 "unexpected_enum_value",
                 f", 'fieldValue', {p}::INTEGER",
             )
@@ -321,23 +321,71 @@ def checks(table, c):
     ]
 
 
+def enum_unrecognized(java_type, p):
+    """gtfs_validation_enum_name(java_type, p) = 'UNRECOGNIZED', spelled as the list of the type's values."""
+    text = (REPO / "sql" / "validate_registry.sql").read_text()
+    head = "CREATE OR REPLACE MACRO gtfs_validation_enum_name(enum_type, value) AS ("
+    body = text.split(head, 1)[1].split(");", 1)[0]
+    m = re.search(rf"\n\s*WHEN '{java_type}' THEN CASE value ((?:WHEN -?\d+ THEN '\w+' )+)END\n", body)
+    assert m, java_type
+    values = re.findall(r"WHEN (-?\d+) THEN", m.group(1))
+    # NULL stays NULL (no notice), as with the macro; every other value outside the list is UNRECOGNIZED.
+    return f"{p} NOT IN ({', '.join(values)})"
+
+
+def prefilter(c):
+    """Conditions, cheap to test, together true for every value of c with a notice other than the character ones."""
+    out = []
+    for cond, code, _ in checks("", c):
+        if code in ("invalid_url", "invalid_timezone"):
+            # long expressions: only the second step spells them
+            cond = f"r_{c['name']} IS NOT NULL"
+        if not cond.startswith("NOT plain AND "):
+            out.append(cond)
+    return out
+
+
+def char_prefilter(cols):
+    """True for every row where a value can have one of the four character notices (invalid_character,
+    new_line_in_value, leading_or_trailing_whitespaces, non_ascii_or_non_printable_char), in fewer tests than the
+    up to four per value of checks(). Such a value holds U+FFFD, LF or CR, or starts or ends with a char <= ' ', or
+    (only an id) holds a char outside ' '..'~'.
+    - A typed value: either it does not parse (invalid_<type>, kept by the plain-independent tests) or it is its parsed
+      text, which holds none of U+FFFD, LF and CR, between chars <= ' ': it needs only the first and last char tested
+      (x < '!' compares the first byte).
+    - Ids, then texts: one regexp per group over the values joined by a separator (NULLs are left out, so a value
+      starting or ending with a space follows the start or a separator, or precedes one or the end). A char below ' '
+      covers LF, CR and the other chars <= ' '. Texts are joined by U+FFFF (they often hold ', ')."""
+    out = [f"r_{c['name']} < '!' OR right(r_{c['name']}, 1) < '!'" for c in cols if c["kind"] in PARSE]
+    for kinds, sep, sep_re, chars in (
+        ({"id"}, "','", ",", "[^\\x20-\\x7E]"),
+        (STRING_KINDS - {"id"}, "chr(65535)", "\\x{FFFF}", "[\\x00-\\x1F\\x{FFFD}]"),
+    ):
+        names = [f"r_{c['name']}" for c in cols if c["kind"] in kinds]
+        if len(names) == 1:
+            out.append(f"regexp_matches({names[0]}, '{chars}|^ | $')")
+        elif names:
+            joined = f"concat_ws({sep}, {', '.join(names)})"
+            out.append(f"regexp_matches({joined}, '{chars}|(?:^|{sep_re}) | (?:{sep_re}|$)')")
+    return " OR ".join(out)
+
+
 def cell_notices(table, cols):
     all_checks = [chk for c in cols for chk in checks(table, c)]
-    branches = [
-        f"  SELECT csv_row_number, '{code}' AS code,\n    {notice} AS notice\n  FROM w WHERE {cond}"
-        for cond, code, notice in all_checks
-    ]
+    pre = [cond for c in cols for cond in prefilter(c)]
+    cases = [f"CASE WHEN {cond} THEN {{'code': '{code}', 'notice': {notice}}} END" for cond, code, notice in all_checks]
     return (
         f"-- RowParser / DefaultFieldValidator notices of the values of {table}.txt, in rows of the header's length\n"
-        f"-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each\n"
-        f"-- check then reads only those.\n"
+        f"-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,\n"
+        f"-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes\n"
+        f"-- their notices, each check spelled once (planning a large statement is slow, even for a small file).\n"
         f"CREATE OR REPLACE MACRO gtfs_vc_cell_notices_{table}() AS TABLE\n"
         f"WITH w AS MATERIALIZED (\n  SELECT * FROM gtfs_vc_wide_{table}\n  WHERE row_length IS NULL AND (\n    "
-        + "\n    OR ".join(f"({cond})" for cond, _, _ in all_checks)
-        + ")\n),\n"
-        "n AS (\n" + "\n  UNION ALL\n".join(branches) + "\n)\n"
-        "SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err\n"
-        "FROM n JOIN gtfs_validation_rules() r USING (code);"
+        + "\n    OR ".join(f"({cond})" for cond in pre)
+        + f"\n    OR (NOT plain AND ({char_prefilter(cols)})))\n),\n"
+        "n AS (\n  SELECT csv_row_number, unnest([\n    " + ",\n    ".join(cases) + "]) AS x\n  FROM w\n)\n"
+        "SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err\n"
+        "FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;"
     )
 
 
@@ -348,13 +396,18 @@ def entities(table, cols):
     for (name, sql_type), c in zip(want, cols):
         expected = "VARCHAR" if c["kind"] in STRING_KINDS else SQL_TYPE[c["kind"]]
         assert sql_type == expected, (table, name, sql_type)
-        out.append(f"({value(c)})::{sql_type} AS {name}" if c["kind"] in STRING_KINDS else f"p_{name} AS {name}")
+        # value(c): gtfs_vc_trim changes a value only in a row with a leading_or_trailing_whitespaces notice
+        trimmed = f"CASE WHEN n.ws THEN gtfs_vc_trim(r_{name}) ELSE r_{name} END"
+        out.append(f"({trimmed})::{sql_type} AS {name}" if c["kind"] in STRING_KINDS else f"p_{name} AS {name}")
     return (
         f"-- Entities of {table}.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).\n"
+        f"-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is\n"
+        f"-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.\n"
         f"CREATE OR REPLACE MACRO gtfs_vc_entities_{table}() AS TABLE\n"
         "SELECT " + ",\n  ".join(out) + f"\nFROM gtfs_vc_wide_{table} w\n"
-        "WHERE w.row_length IS NULL\n"
-        "  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);"
+        "LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws\n"
+        "           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number\n"
+        "WHERE w.row_length IS NULL AND n.err IS NOT TRUE;"
     )
 
 

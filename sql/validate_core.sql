@@ -1732,363 +1732,124 @@ FROM (
       nullif(d.fields[p.pos[16]], '') AS r_stop_access
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of stops.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_stops() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_stops
   WHERE row_length IS NULL AND (
     (r_stop_id IS NULL)
-    OR (NOT plain AND contains(r_stop_id, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_stop_code, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_code, chr(10)) OR contains(r_stop_code, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_code) <> r_stop_code)
-    OR (NOT plain AND contains(r_stop_name, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_name, chr(10)) OR contains(r_stop_name, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_name) <> r_stop_name)
-    OR (NOT plain AND contains(r_tts_stop_name, chr(65533)))
-    OR (NOT plain AND (contains(r_tts_stop_name, chr(10)) OR contains(r_tts_stop_name, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_tts_stop_name) <> r_tts_stop_name)
-    OR (NOT plain AND contains(r_stop_desc, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_desc, chr(10)) OR contains(r_stop_desc, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_desc) <> r_stop_desc)
-    OR (NOT plain AND contains(r_stop_lat, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_lat, chr(10)) OR contains(r_stop_lat, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_lat) <> r_stop_lat)
     OR (r_stop_lat IS NOT NULL AND p_stop_lat IS NULL)
     OR (isnan(p_stop_lat) OR NOT (-90 <= p_stop_lat AND p_stop_lat <= 90))
-    OR (NOT plain AND contains(r_stop_lon, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_lon, chr(10)) OR contains(r_stop_lon, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_lon) <> r_stop_lon)
     OR (r_stop_lon IS NOT NULL AND p_stop_lon IS NULL)
     OR (isnan(p_stop_lon) OR NOT (-180 <= p_stop_lon AND p_stop_lon <= 180))
-    OR (NOT plain AND contains(r_zone_id, chr(65533)))
-    OR (NOT plain AND (contains(r_zone_id, chr(10)) OR contains(r_zone_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_zone_id) <> r_zone_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_stop_url, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_url, chr(10)) OR contains(r_stop_url, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_url) <> r_stop_url)
-    OR (r_stop_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END))
-    OR (NOT plain AND contains(r_location_type, chr(65533)))
-    OR (NOT plain AND (contains(r_location_type, chr(10)) OR contains(r_location_type, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_location_type) <> r_location_type)
+    OR (r_stop_url IS NOT NULL)
     OR (r_location_type IS NOT NULL AND p_location_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsLocationType', p_location_type) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_parent_station, chr(65533)))
-    OR (NOT plain AND (contains(r_parent_station, chr(10)) OR contains(r_parent_station, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_parent_station) <> r_parent_station)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_stop_timezone, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_timezone, chr(10)) OR contains(r_stop_timezone, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_timezone) <> r_stop_timezone)
-    OR (r_stop_timezone IS NOT NULL AND NOT gtfs_vc_timezone_ok(CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END))
-    OR (NOT plain AND contains(r_wheelchair_boarding, chr(65533)))
-    OR (NOT plain AND (contains(r_wheelchair_boarding, chr(10)) OR contains(r_wheelchair_boarding, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_wheelchair_boarding) <> r_wheelchair_boarding)
+    OR (p_location_type NOT IN (0, 1, 2, 3, 4))
+    OR (r_stop_timezone IS NOT NULL)
     OR (r_wheelchair_boarding IS NOT NULL AND p_wheelchair_boarding IS NULL)
-    OR (gtfs_validation_enum_name('GtfsWheelchairBoarding', p_wheelchair_boarding) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_level_id, chr(65533)))
-    OR (NOT plain AND (contains(r_level_id, chr(10)) OR contains(r_level_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_level_id) <> r_level_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_platform_code, chr(65533)))
-    OR (NOT plain AND (contains(r_platform_code, chr(10)) OR contains(r_platform_code, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_platform_code) <> r_platform_code)
-    OR (NOT plain AND contains(r_stop_access, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_access, chr(10)) OR contains(r_stop_access, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_access) <> r_stop_access)
+    OR (p_wheelchair_boarding NOT IN (0, 1, 2))
     OR (r_stop_access IS NOT NULL AND p_stop_access IS NULL)
-    OR (gtfs_validation_enum_name('GtfsStopAccess', p_stop_access) = 'UNRECOGNIZED'))
+    OR (p_stop_access NOT IN (0, 1))
+    OR (NOT plain AND (r_stop_lat < '!' OR right(r_stop_lat, 1) < '!' OR r_stop_lon < '!' OR right(r_stop_lon, 1) < '!' OR r_location_type < '!' OR right(r_location_type, 1) < '!' OR r_wheelchair_boarding < '!' OR right(r_wheelchair_boarding, 1) < '!' OR r_stop_access < '!' OR right(r_stop_access, 1) < '!' OR regexp_matches(concat_ws(',', r_stop_id, r_zone_id, r_parent_station, r_level_id), '[^\x20-\x7E]|(?:^|,) | (?:,|$)') OR regexp_matches(concat_ws(chr(65535), r_stop_code, r_stop_name, r_tts_stop_name, r_stop_desc, r_stop_url, r_stop_timezone, r_platform_code), '[\x00-\x1F\x{FFFD}]|(?:^|\x{FFFF}) | (?:\x{FFFF}|$)'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id') AS notice
-  FROM w WHERE r_stop_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_code, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_code, chr(10)) OR contains(r_stop_code, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_code) <> r_stop_code
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_name, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_name, chr(10)) OR contains(r_stop_name, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_name) <> r_stop_name
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name) AS notice
-  FROM w WHERE NOT plain AND contains(r_tts_stop_name, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name) AS notice
-  FROM w WHERE NOT plain AND (contains(r_tts_stop_name, chr(10)) OR contains(r_tts_stop_name, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_tts_stop_name) <> r_tts_stop_name
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_desc, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_desc, chr(10)) OR contains(r_stop_desc, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_desc) <> r_stop_desc
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_lat, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_lat, chr(10)) OR contains(r_stop_lat, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_lat) <> r_stop_lat
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', CASE WHEN plain THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END) AS notice
-  FROM w WHERE r_stop_lat IS NOT NULL AND p_stop_lat IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldType', 'latitude within [-90, 90]', 'fieldValue', to_json(p_stop_lat)) AS notice
-  FROM w WHERE isnan(p_stop_lat) OR NOT (-90 <= p_stop_lat AND p_stop_lat <= 90)
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_lon, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_lon, chr(10)) OR contains(r_stop_lon, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_lon) <> r_stop_lon
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', CASE WHEN plain THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END) AS notice
-  FROM w WHERE r_stop_lon IS NOT NULL AND p_stop_lon IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldType', 'longitude within [-180, 180]', 'fieldValue', to_json(p_stop_lon)) AS notice
-  FROM w WHERE isnan(p_stop_lon) OR NOT (-180 <= p_stop_lon AND p_stop_lon <= 180)
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_zone_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_zone_id, chr(10)) OR contains(r_zone_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_zone_id) <> r_zone_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_url, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_url, chr(10)) OR contains(r_stop_url, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_url) <> r_stop_url
-  UNION ALL
-  SELECT csv_row_number, 'invalid_url' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END) AS notice
-  FROM w WHERE r_stop_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END)
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type) AS notice
-  FROM w WHERE NOT plain AND contains(r_location_type, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type) AS notice
-  FROM w WHERE NOT plain AND (contains(r_location_type, chr(10)) OR contains(r_location_type, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_location_type) <> r_location_type
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', CASE WHEN plain THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS notice
-  FROM w WHERE r_location_type IS NOT NULL AND p_location_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', p_location_type::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsLocationType', p_location_type) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station) AS notice
-  FROM w WHERE NOT plain AND contains(r_parent_station, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station) AS notice
-  FROM w WHERE NOT plain AND (contains(r_parent_station, chr(10)) OR contains(r_parent_station, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_parent_station) <> r_parent_station
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_timezone, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_timezone, chr(10)) OR contains(r_stop_timezone, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_timezone) <> r_stop_timezone
-  UNION ALL
-  SELECT csv_row_number, 'invalid_timezone' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END) AS notice
-  FROM w WHERE r_stop_timezone IS NOT NULL AND NOT gtfs_vc_timezone_ok(CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END)
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding) AS notice
-  FROM w WHERE NOT plain AND contains(r_wheelchair_boarding, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding) AS notice
-  FROM w WHERE NOT plain AND (contains(r_wheelchair_boarding, chr(10)) OR contains(r_wheelchair_boarding, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_wheelchair_boarding) <> r_wheelchair_boarding
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', CASE WHEN plain THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS notice
-  FROM w WHERE r_wheelchair_boarding IS NOT NULL AND p_wheelchair_boarding IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', p_wheelchair_boarding::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsWheelchairBoarding', p_wheelchair_boarding) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_level_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_level_id, chr(10)) OR contains(r_level_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_level_id) <> r_level_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code) AS notice
-  FROM w WHERE NOT plain AND contains(r_platform_code, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code) AS notice
-  FROM w WHERE NOT plain AND (contains(r_platform_code, chr(10)) OR contains(r_platform_code, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_platform_code) <> r_platform_code
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_access, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_access, chr(10)) OR contains(r_stop_access, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_access) <> r_stop_access
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', CASE WHEN plain THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS notice
-  FROM w WHERE r_stop_access IS NOT NULL AND p_stop_access IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', p_stop_access::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsStopAccess', p_stop_access) = 'UNRECOGNIZED'
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_stop_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id')} END,
+    CASE WHEN NOT plain AND contains(r_stop_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_stop_code, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_code, chr(10)) OR contains(r_stop_code, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_code) <> r_stop_code THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_code', 'fieldValue', r_stop_code)} END,
+    CASE WHEN NOT plain AND contains(r_stop_name, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_name, chr(10)) OR contains(r_stop_name, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_name) <> r_stop_name THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_name', 'fieldValue', r_stop_name)} END,
+    CASE WHEN NOT plain AND contains(r_tts_stop_name, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name)} END,
+    CASE WHEN NOT plain AND (contains(r_tts_stop_name, chr(10)) OR contains(r_tts_stop_name, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_tts_stop_name) <> r_tts_stop_name THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tts_stop_name', 'fieldValue', r_tts_stop_name)} END,
+    CASE WHEN NOT plain AND contains(r_stop_desc, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_desc, chr(10)) OR contains(r_stop_desc, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_desc) <> r_stop_desc THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_desc', 'fieldValue', r_stop_desc)} END,
+    CASE WHEN NOT plain AND contains(r_stop_lat, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_lat, chr(10)) OR contains(r_stop_lat, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_lat) <> r_stop_lat THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', r_stop_lat)} END,
+    CASE WHEN r_stop_lat IS NOT NULL AND p_stop_lat IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldValue', CASE WHEN plain THEN r_stop_lat ELSE gtfs_vc_trim(r_stop_lat) END)} END,
+    CASE WHEN isnan(p_stop_lat) OR NOT (-90 <= p_stop_lat AND p_stop_lat <= 90) THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lat', 'fieldType', 'latitude within [-90, 90]', 'fieldValue', to_json(p_stop_lat))} END,
+    CASE WHEN NOT plain AND contains(r_stop_lon, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_lon, chr(10)) OR contains(r_stop_lon, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_lon) <> r_stop_lon THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', r_stop_lon)} END,
+    CASE WHEN r_stop_lon IS NOT NULL AND p_stop_lon IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldValue', CASE WHEN plain THEN r_stop_lon ELSE gtfs_vc_trim(r_stop_lon) END)} END,
+    CASE WHEN isnan(p_stop_lon) OR NOT (-180 <= p_stop_lon AND p_stop_lon <= 180) THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_lon', 'fieldType', 'longitude within [-180, 180]', 'fieldValue', to_json(p_stop_lon))} END,
+    CASE WHEN NOT plain AND contains(r_zone_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id)} END,
+    CASE WHEN NOT plain AND (contains(r_zone_id, chr(10)) OR contains(r_zone_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_zone_id) <> r_zone_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', r_zone_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'zone_id', 'fieldValue', CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_stop_url, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_url, chr(10)) OR contains(r_stop_url, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_url) <> r_stop_url THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', r_stop_url)} END,
+    CASE WHEN r_stop_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END) THEN {'code': 'invalid_url', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_url', 'fieldValue', CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END)} END,
+    CASE WHEN NOT plain AND contains(r_location_type, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type)} END,
+    CASE WHEN NOT plain AND (contains(r_location_type, chr(10)) OR contains(r_location_type, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_location_type) <> r_location_type THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', r_location_type)} END,
+    CASE WHEN r_location_type IS NOT NULL AND p_location_type IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', CASE WHEN plain THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END)} END,
+    CASE WHEN p_location_type NOT IN (0, 1, 2, 3, 4) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_type', 'fieldValue', p_location_type::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_parent_station, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station)} END,
+    CASE WHEN NOT plain AND (contains(r_parent_station, chr(10)) OR contains(r_parent_station, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_parent_station) <> r_parent_station THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', r_parent_station)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'parent_station', 'fieldValue', CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END)} END,
+    CASE WHEN NOT plain AND contains(r_stop_timezone, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_timezone, chr(10)) OR contains(r_stop_timezone, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_timezone) <> r_stop_timezone THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', r_stop_timezone)} END,
+    CASE WHEN r_stop_timezone IS NOT NULL AND NOT gtfs_vc_timezone_ok(CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END) THEN {'code': 'invalid_timezone', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_timezone', 'fieldValue', CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END)} END,
+    CASE WHEN NOT plain AND contains(r_wheelchair_boarding, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding)} END,
+    CASE WHEN NOT plain AND (contains(r_wheelchair_boarding, chr(10)) OR contains(r_wheelchair_boarding, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_wheelchair_boarding) <> r_wheelchair_boarding THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', r_wheelchair_boarding)} END,
+    CASE WHEN r_wheelchair_boarding IS NOT NULL AND p_wheelchair_boarding IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', CASE WHEN plain THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END)} END,
+    CASE WHEN p_wheelchair_boarding NOT IN (0, 1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_boarding', 'fieldValue', p_wheelchair_boarding::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_level_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id)} END,
+    CASE WHEN NOT plain AND (contains(r_level_id, chr(10)) OR contains(r_level_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_level_id) <> r_level_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', r_level_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'level_id', 'fieldValue', CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_platform_code, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code)} END,
+    CASE WHEN NOT plain AND (contains(r_platform_code, chr(10)) OR contains(r_platform_code, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_platform_code) <> r_platform_code THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'platform_code', 'fieldValue', r_platform_code)} END,
+    CASE WHEN NOT plain AND contains(r_stop_access, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_access, chr(10)) OR contains(r_stop_access, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_access) <> r_stop_access THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', r_stop_access)} END,
+    CASE WHEN r_stop_access IS NOT NULL AND p_stop_access IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', CASE WHEN plain THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END)} END,
+    CASE WHEN p_stop_access NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stops.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_access', 'fieldValue', p_stop_access::INTEGER)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of stops.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_stops() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END)::VARCHAR AS stop_id,
-  (CASE WHEN plain THEN r_stop_code ELSE gtfs_vc_trim(r_stop_code) END)::VARCHAR AS stop_code,
-  (CASE WHEN plain THEN r_stop_name ELSE gtfs_vc_trim(r_stop_name) END)::VARCHAR AS stop_name,
-  (CASE WHEN plain THEN r_tts_stop_name ELSE gtfs_vc_trim(r_tts_stop_name) END)::VARCHAR AS tts_stop_name,
-  (CASE WHEN plain THEN r_stop_desc ELSE gtfs_vc_trim(r_stop_desc) END)::VARCHAR AS stop_desc,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_id) ELSE r_stop_id END)::VARCHAR AS stop_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_code) ELSE r_stop_code END)::VARCHAR AS stop_code,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_name) ELSE r_stop_name END)::VARCHAR AS stop_name,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_tts_stop_name) ELSE r_tts_stop_name END)::VARCHAR AS tts_stop_name,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_desc) ELSE r_stop_desc END)::VARCHAR AS stop_desc,
   p_stop_lat AS stop_lat,
   p_stop_lon AS stop_lon,
-  (CASE WHEN plain THEN r_zone_id ELSE gtfs_vc_trim(r_zone_id) END)::VARCHAR AS zone_id,
-  (CASE WHEN plain THEN r_stop_url ELSE gtfs_vc_trim(r_stop_url) END)::VARCHAR AS stop_url,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_zone_id) ELSE r_zone_id END)::VARCHAR AS zone_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_url) ELSE r_stop_url END)::VARCHAR AS stop_url,
   p_location_type AS location_type,
-  (CASE WHEN plain THEN r_parent_station ELSE gtfs_vc_trim(r_parent_station) END)::VARCHAR AS parent_station,
-  (CASE WHEN plain THEN r_stop_timezone ELSE gtfs_vc_trim(r_stop_timezone) END)::VARCHAR AS stop_timezone,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_parent_station) ELSE r_parent_station END)::VARCHAR AS parent_station,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_timezone) ELSE r_stop_timezone END)::VARCHAR AS stop_timezone,
   p_wheelchair_boarding AS wheelchair_boarding,
-  (CASE WHEN plain THEN r_level_id ELSE gtfs_vc_trim(r_level_id) END)::VARCHAR AS level_id,
-  (CASE WHEN plain THEN r_platform_code ELSE gtfs_vc_trim(r_platform_code) END)::VARCHAR AS platform_code,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_level_id) ELSE r_level_id END)::VARCHAR AS level_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_platform_code) ELSE r_platform_code END)::VARCHAR AS platform_code,
   p_stop_access AS stop_access
 FROM gtfs_vc_wide_stops w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of pathways.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -2159,307 +1920,104 @@ FROM (
       nullif(d.fields[p.pos[12]], '') AS r_reversed_signposted_as
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of pathways.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_pathways() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_pathways
   WHERE row_length IS NULL AND (
     (r_pathway_id IS NULL)
-    OR (NOT plain AND contains(r_pathway_id, chr(65533)))
-    OR (NOT plain AND (contains(r_pathway_id, chr(10)) OR contains(r_pathway_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_pathway_id) <> r_pathway_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END, '[^\x20-\x7E]'))
     OR (r_from_stop_id IS NULL)
-    OR (NOT plain AND contains(r_from_stop_id, chr(65533)))
-    OR (NOT plain AND (contains(r_from_stop_id, chr(10)) OR contains(r_from_stop_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_from_stop_id) <> r_from_stop_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END, '[^\x20-\x7E]'))
     OR (r_to_stop_id IS NULL)
-    OR (NOT plain AND contains(r_to_stop_id, chr(65533)))
-    OR (NOT plain AND (contains(r_to_stop_id, chr(10)) OR contains(r_to_stop_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_to_stop_id) <> r_to_stop_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END, '[^\x20-\x7E]'))
     OR (r_pathway_mode IS NULL AND p_pathway_mode IS NULL)
-    OR (NOT plain AND contains(r_pathway_mode, chr(65533)))
-    OR (NOT plain AND (contains(r_pathway_mode, chr(10)) OR contains(r_pathway_mode, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_pathway_mode) <> r_pathway_mode)
     OR (r_pathway_mode IS NOT NULL AND p_pathway_mode IS NULL)
-    OR (gtfs_validation_enum_name('GtfsPathwayMode', p_pathway_mode) = 'UNRECOGNIZED')
+    OR (p_pathway_mode NOT IN (1, 2, 3, 4, 5, 6, 7))
     OR (r_is_bidirectional IS NULL AND p_is_bidirectional IS NULL)
-    OR (NOT plain AND contains(r_is_bidirectional, chr(65533)))
-    OR (NOT plain AND (contains(r_is_bidirectional, chr(10)) OR contains(r_is_bidirectional, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_is_bidirectional) <> r_is_bidirectional)
     OR (r_is_bidirectional IS NOT NULL AND p_is_bidirectional IS NULL)
-    OR (gtfs_validation_enum_name('GtfsPathwayIsBidirectional', p_is_bidirectional) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_length, chr(65533)))
-    OR (NOT plain AND (contains(r_length, chr(10)) OR contains(r_length, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_length) <> r_length)
+    OR (p_is_bidirectional NOT IN (0, 1))
     OR (r_length IS NOT NULL AND p_length IS NULL)
     OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_length) < 0)
-    OR (NOT plain AND contains(r_traversal_time, chr(65533)))
-    OR (NOT plain AND (contains(r_traversal_time, chr(10)) OR contains(r_traversal_time, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_traversal_time) <> r_traversal_time)
     OR (r_traversal_time IS NOT NULL AND p_traversal_time IS NULL)
     OR (p_traversal_time <= 0)
-    OR (NOT plain AND contains(r_stair_count, chr(65533)))
-    OR (NOT plain AND (contains(r_stair_count, chr(10)) OR contains(r_stair_count, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stair_count) <> r_stair_count)
     OR (r_stair_count IS NOT NULL AND p_stair_count IS NULL)
     OR (p_stair_count = 0)
-    OR (NOT plain AND contains(r_max_slope, chr(65533)))
-    OR (NOT plain AND (contains(r_max_slope, chr(10)) OR contains(r_max_slope, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_max_slope) <> r_max_slope)
     OR (r_max_slope IS NOT NULL AND p_max_slope IS NULL)
-    OR (NOT plain AND contains(r_min_width, chr(65533)))
-    OR (NOT plain AND (contains(r_min_width, chr(10)) OR contains(r_min_width, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_min_width) <> r_min_width)
     OR (r_min_width IS NOT NULL AND p_min_width IS NULL)
     OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_min_width) <= 0)
-    OR (NOT plain AND contains(r_signposted_as, chr(65533)))
-    OR (NOT plain AND (contains(r_signposted_as, chr(10)) OR contains(r_signposted_as, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_signposted_as) <> r_signposted_as)
-    OR (NOT plain AND contains(r_reversed_signposted_as, chr(65533)))
-    OR (NOT plain AND (contains(r_reversed_signposted_as, chr(10)) OR contains(r_reversed_signposted_as, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_reversed_signposted_as) <> r_reversed_signposted_as))
+    OR (NOT plain AND (r_pathway_mode < '!' OR right(r_pathway_mode, 1) < '!' OR r_is_bidirectional < '!' OR right(r_is_bidirectional, 1) < '!' OR r_length < '!' OR right(r_length, 1) < '!' OR r_traversal_time < '!' OR right(r_traversal_time, 1) < '!' OR r_stair_count < '!' OR right(r_stair_count, 1) < '!' OR r_max_slope < '!' OR right(r_max_slope, 1) < '!' OR r_min_width < '!' OR right(r_min_width, 1) < '!' OR regexp_matches(concat_ws(',', r_pathway_id, r_from_stop_id, r_to_stop_id), '[^\x20-\x7E]|(?:^|,) | (?:,|$)') OR regexp_matches(concat_ws(chr(65535), r_signposted_as, r_reversed_signposted_as), '[\x00-\x1F\x{FFFD}]|(?:^|\x{FFFF}) | (?:\x{FFFF}|$)'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id') AS notice
-  FROM w WHERE r_pathway_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_pathway_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_pathway_id, chr(10)) OR contains(r_pathway_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_pathway_id) <> r_pathway_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id') AS notice
-  FROM w WHERE r_from_stop_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_from_stop_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_from_stop_id, chr(10)) OR contains(r_from_stop_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_from_stop_id) <> r_from_stop_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id') AS notice
-  FROM w WHERE r_to_stop_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_to_stop_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_to_stop_id, chr(10)) OR contains(r_to_stop_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_to_stop_id) <> r_to_stop_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode') AS notice
-  FROM w WHERE r_pathway_mode IS NULL AND p_pathway_mode IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode) AS notice
-  FROM w WHERE NOT plain AND contains(r_pathway_mode, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode) AS notice
-  FROM w WHERE NOT plain AND (contains(r_pathway_mode, chr(10)) OR contains(r_pathway_mode, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_pathway_mode) <> r_pathway_mode
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', CASE WHEN plain THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS notice
-  FROM w WHERE r_pathway_mode IS NOT NULL AND p_pathway_mode IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', p_pathway_mode::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsPathwayMode', p_pathway_mode) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional') AS notice
-  FROM w WHERE r_is_bidirectional IS NULL AND p_is_bidirectional IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional) AS notice
-  FROM w WHERE NOT plain AND contains(r_is_bidirectional, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional) AS notice
-  FROM w WHERE NOT plain AND (contains(r_is_bidirectional, chr(10)) OR contains(r_is_bidirectional, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_is_bidirectional) <> r_is_bidirectional
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', CASE WHEN plain THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS notice
-  FROM w WHERE r_is_bidirectional IS NOT NULL AND p_is_bidirectional IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', p_is_bidirectional::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsPathwayIsBidirectional', p_is_bidirectional) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length) AS notice
-  FROM w WHERE NOT plain AND contains(r_length, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length) AS notice
-  FROM w WHERE NOT plain AND (contains(r_length, chr(10)) OR contains(r_length, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_length) <> r_length
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', CASE WHEN plain THEN r_length ELSE gtfs_vc_trim(r_length) END) AS notice
-  FROM w WHERE r_length IS NOT NULL AND p_length IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_length)) AS notice
-  FROM w WHERE gtfs_vc_cmp0('float', NULL::INTEGER, p_length) < 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time) AS notice
-  FROM w WHERE NOT plain AND contains(r_traversal_time, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time) AS notice
-  FROM w WHERE NOT plain AND (contains(r_traversal_time, chr(10)) OR contains(r_traversal_time, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_traversal_time) <> r_traversal_time
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', CASE WHEN plain THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS notice
-  FROM w WHERE r_traversal_time IS NOT NULL AND p_traversal_time IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldType', 'positive integer', 'fieldValue', to_json(p_traversal_time::INTEGER)) AS notice
-  FROM w WHERE p_traversal_time <= 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count) AS notice
-  FROM w WHERE NOT plain AND contains(r_stair_count, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stair_count, chr(10)) OR contains(r_stair_count, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stair_count) <> r_stair_count
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', CASE WHEN plain THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS notice
-  FROM w WHERE r_stair_count IS NOT NULL AND p_stair_count IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldType', 'non-zero integer', 'fieldValue', to_json(p_stair_count::INTEGER)) AS notice
-  FROM w WHERE p_stair_count = 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope) AS notice
-  FROM w WHERE NOT plain AND contains(r_max_slope, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope) AS notice
-  FROM w WHERE NOT plain AND (contains(r_max_slope, chr(10)) OR contains(r_max_slope, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_max_slope) <> r_max_slope
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', CASE WHEN plain THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS notice
-  FROM w WHERE r_max_slope IS NOT NULL AND p_max_slope IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width) AS notice
-  FROM w WHERE NOT plain AND contains(r_min_width, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width) AS notice
-  FROM w WHERE NOT plain AND (contains(r_min_width, chr(10)) OR contains(r_min_width, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_min_width) <> r_min_width
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', CASE WHEN plain THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END) AS notice
-  FROM w WHERE r_min_width IS NOT NULL AND p_min_width IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldType', 'positive float', 'fieldValue', to_json(p_min_width)) AS notice
-  FROM w WHERE gtfs_vc_cmp0('float', NULL::INTEGER, p_min_width) <= 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as) AS notice
-  FROM w WHERE NOT plain AND contains(r_signposted_as, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as) AS notice
-  FROM w WHERE NOT plain AND (contains(r_signposted_as, chr(10)) OR contains(r_signposted_as, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_signposted_as) <> r_signposted_as
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as) AS notice
-  FROM w WHERE NOT plain AND contains(r_reversed_signposted_as, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as) AS notice
-  FROM w WHERE NOT plain AND (contains(r_reversed_signposted_as, chr(10)) OR contains(r_reversed_signposted_as, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_reversed_signposted_as) <> r_reversed_signposted_as
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_pathway_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id')} END,
+    CASE WHEN NOT plain AND contains(r_pathway_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id)} END,
+    CASE WHEN NOT plain AND (contains(r_pathway_id, chr(10)) OR contains(r_pathway_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_pathway_id) <> r_pathway_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', r_pathway_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_id', 'fieldValue', CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END)} END,
+    CASE WHEN r_from_stop_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id')} END,
+    CASE WHEN NOT plain AND contains(r_from_stop_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id)} END,
+    CASE WHEN NOT plain AND (contains(r_from_stop_id, chr(10)) OR contains(r_from_stop_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_from_stop_id) <> r_from_stop_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', r_from_stop_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'from_stop_id', 'fieldValue', CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END)} END,
+    CASE WHEN r_to_stop_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id')} END,
+    CASE WHEN NOT plain AND contains(r_to_stop_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id)} END,
+    CASE WHEN NOT plain AND (contains(r_to_stop_id, chr(10)) OR contains(r_to_stop_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_to_stop_id) <> r_to_stop_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', r_to_stop_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'to_stop_id', 'fieldValue', CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END)} END,
+    CASE WHEN r_pathway_mode IS NULL AND p_pathway_mode IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode')} END,
+    CASE WHEN NOT plain AND contains(r_pathway_mode, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode)} END,
+    CASE WHEN NOT plain AND (contains(r_pathway_mode, chr(10)) OR contains(r_pathway_mode, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_pathway_mode) <> r_pathway_mode THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', r_pathway_mode)} END,
+    CASE WHEN r_pathway_mode IS NOT NULL AND p_pathway_mode IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', CASE WHEN plain THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END)} END,
+    CASE WHEN p_pathway_mode NOT IN (1, 2, 3, 4, 5, 6, 7) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pathway_mode', 'fieldValue', p_pathway_mode::INTEGER)} END,
+    CASE WHEN r_is_bidirectional IS NULL AND p_is_bidirectional IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional')} END,
+    CASE WHEN NOT plain AND contains(r_is_bidirectional, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional)} END,
+    CASE WHEN NOT plain AND (contains(r_is_bidirectional, chr(10)) OR contains(r_is_bidirectional, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_is_bidirectional) <> r_is_bidirectional THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', r_is_bidirectional)} END,
+    CASE WHEN r_is_bidirectional IS NOT NULL AND p_is_bidirectional IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', CASE WHEN plain THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END)} END,
+    CASE WHEN p_is_bidirectional NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'is_bidirectional', 'fieldValue', p_is_bidirectional::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_length, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length)} END,
+    CASE WHEN NOT plain AND (contains(r_length, chr(10)) OR contains(r_length, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_length) <> r_length THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', r_length)} END,
+    CASE WHEN r_length IS NOT NULL AND p_length IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldValue', CASE WHEN plain THEN r_length ELSE gtfs_vc_trim(r_length) END)} END,
+    CASE WHEN gtfs_vc_cmp0('float', NULL::INTEGER, p_length) < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'length', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_length))} END,
+    CASE WHEN NOT plain AND contains(r_traversal_time, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time)} END,
+    CASE WHEN NOT plain AND (contains(r_traversal_time, chr(10)) OR contains(r_traversal_time, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_traversal_time) <> r_traversal_time THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', r_traversal_time)} END,
+    CASE WHEN r_traversal_time IS NOT NULL AND p_traversal_time IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldValue', CASE WHEN plain THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END)} END,
+    CASE WHEN p_traversal_time <= 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'traversal_time', 'fieldType', 'positive integer', 'fieldValue', to_json(p_traversal_time::INTEGER))} END,
+    CASE WHEN NOT plain AND contains(r_stair_count, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count)} END,
+    CASE WHEN NOT plain AND (contains(r_stair_count, chr(10)) OR contains(r_stair_count, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stair_count) <> r_stair_count THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', r_stair_count)} END,
+    CASE WHEN r_stair_count IS NOT NULL AND p_stair_count IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldValue', CASE WHEN plain THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END)} END,
+    CASE WHEN p_stair_count = 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stair_count', 'fieldType', 'non-zero integer', 'fieldValue', to_json(p_stair_count::INTEGER))} END,
+    CASE WHEN NOT plain AND contains(r_max_slope, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope)} END,
+    CASE WHEN NOT plain AND (contains(r_max_slope, chr(10)) OR contains(r_max_slope, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_max_slope) <> r_max_slope THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', r_max_slope)} END,
+    CASE WHEN r_max_slope IS NOT NULL AND p_max_slope IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'max_slope', 'fieldValue', CASE WHEN plain THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END)} END,
+    CASE WHEN NOT plain AND contains(r_min_width, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width)} END,
+    CASE WHEN NOT plain AND (contains(r_min_width, chr(10)) OR contains(r_min_width, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_min_width) <> r_min_width THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', r_min_width)} END,
+    CASE WHEN r_min_width IS NOT NULL AND p_min_width IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldValue', CASE WHEN plain THEN r_min_width ELSE gtfs_vc_trim(r_min_width) END)} END,
+    CASE WHEN gtfs_vc_cmp0('float', NULL::INTEGER, p_min_width) <= 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'min_width', 'fieldType', 'positive float', 'fieldValue', to_json(p_min_width))} END,
+    CASE WHEN NOT plain AND contains(r_signposted_as, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as)} END,
+    CASE WHEN NOT plain AND (contains(r_signposted_as, chr(10)) OR contains(r_signposted_as, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_signposted_as) <> r_signposted_as THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'signposted_as', 'fieldValue', r_signposted_as)} END,
+    CASE WHEN NOT plain AND contains(r_reversed_signposted_as, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as)} END,
+    CASE WHEN NOT plain AND (contains(r_reversed_signposted_as, chr(10)) OR contains(r_reversed_signposted_as, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_reversed_signposted_as) <> r_reversed_signposted_as THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'pathways.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'reversed_signposted_as', 'fieldValue', r_reversed_signposted_as)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of pathways.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_pathways() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_pathway_id ELSE gtfs_vc_trim(r_pathway_id) END)::VARCHAR AS pathway_id,
-  (CASE WHEN plain THEN r_from_stop_id ELSE gtfs_vc_trim(r_from_stop_id) END)::VARCHAR AS from_stop_id,
-  (CASE WHEN plain THEN r_to_stop_id ELSE gtfs_vc_trim(r_to_stop_id) END)::VARCHAR AS to_stop_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_pathway_id) ELSE r_pathway_id END)::VARCHAR AS pathway_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_from_stop_id) ELSE r_from_stop_id END)::VARCHAR AS from_stop_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_to_stop_id) ELSE r_to_stop_id END)::VARCHAR AS to_stop_id,
   p_pathway_mode AS pathway_mode,
   p_is_bidirectional AS is_bidirectional,
   p_length AS length,
@@ -2467,11 +2025,12 @@ SELECT w.csv_row_number,
   p_stair_count AS stair_count,
   p_max_slope AS max_slope,
   p_min_width AS min_width,
-  (CASE WHEN plain THEN r_signposted_as ELSE gtfs_vc_trim(r_signposted_as) END)::VARCHAR AS signposted_as,
-  (CASE WHEN plain THEN r_reversed_signposted_as ELSE gtfs_vc_trim(r_reversed_signposted_as) END)::VARCHAR AS reversed_signposted_as
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_signposted_as) ELSE r_signposted_as END)::VARCHAR AS signposted_as,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_reversed_signposted_as) ELSE r_reversed_signposted_as END)::VARCHAR AS reversed_signposted_as
 FROM gtfs_vc_wide_pathways w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of routes.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -2548,336 +2107,119 @@ FROM (
       nullif(d.fields[p.pos[14]], '') AS r_cemv_support
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of routes.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_routes() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_routes
   WHERE row_length IS NULL AND (
     (r_route_id IS NULL)
-    OR (NOT plain AND contains(r_route_id, chr(65533)))
-    OR (NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_agency_id, chr(65533)))
-    OR (NOT plain AND (contains(r_agency_id, chr(10)) OR contains(r_agency_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_agency_id) <> r_agency_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_route_short_name, chr(65533)))
-    OR (NOT plain AND (contains(r_route_short_name, chr(10)) OR contains(r_route_short_name, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_short_name) <> r_route_short_name)
-    OR (NOT plain AND contains(r_route_long_name, chr(65533)))
-    OR (NOT plain AND (contains(r_route_long_name, chr(10)) OR contains(r_route_long_name, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_long_name) <> r_route_long_name)
-    OR (NOT plain AND contains(r_route_desc, chr(65533)))
-    OR (NOT plain AND (contains(r_route_desc, chr(10)) OR contains(r_route_desc, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_desc) <> r_route_desc)
     OR (r_route_type IS NULL AND p_route_type IS NULL)
-    OR (NOT plain AND contains(r_route_type, chr(65533)))
-    OR (NOT plain AND (contains(r_route_type, chr(10)) OR contains(r_route_type, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_type) <> r_route_type)
     OR (r_route_type IS NOT NULL AND p_route_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsRouteType', p_route_type) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_route_url, chr(65533)))
-    OR (NOT plain AND (contains(r_route_url, chr(10)) OR contains(r_route_url, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_url) <> r_route_url)
-    OR (r_route_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END))
-    OR (NOT plain AND contains(r_route_color, chr(65533)))
-    OR (NOT plain AND (contains(r_route_color, chr(10)) OR contains(r_route_color, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_color) <> r_route_color)
+    OR (p_route_type NOT IN (0, 1, 2, 3, 4, 5, 6, 7, 11, 12))
+    OR (r_route_url IS NOT NULL)
     OR (r_route_color IS NOT NULL AND p_route_color IS NULL)
-    OR (NOT plain AND contains(r_route_text_color, chr(65533)))
-    OR (NOT plain AND (contains(r_route_text_color, chr(10)) OR contains(r_route_text_color, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_text_color) <> r_route_text_color)
     OR (r_route_text_color IS NOT NULL AND p_route_text_color IS NULL)
-    OR (NOT plain AND contains(r_route_sort_order, chr(65533)))
-    OR (NOT plain AND (contains(r_route_sort_order, chr(10)) OR contains(r_route_sort_order, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_sort_order) <> r_route_sort_order)
     OR (r_route_sort_order IS NOT NULL AND p_route_sort_order IS NULL)
     OR (p_route_sort_order < 0)
-    OR (NOT plain AND contains(r_continuous_pickup, chr(65533)))
-    OR (NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup)
     OR (r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_pickup) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_continuous_drop_off, chr(65533)))
-    OR (NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off)
+    OR (p_continuous_pickup NOT IN (0, 1, 2, 3))
     OR (r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_drop_off) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_network_id, chr(65533)))
-    OR (NOT plain AND (contains(r_network_id, chr(10)) OR contains(r_network_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_network_id) <> r_network_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_cemv_support, chr(65533)))
-    OR (NOT plain AND (contains(r_cemv_support, chr(10)) OR contains(r_cemv_support, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_cemv_support) <> r_cemv_support)
+    OR (p_continuous_drop_off NOT IN (0, 1, 2, 3))
     OR (r_cemv_support IS NOT NULL AND p_cemv_support IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContactlessEmvSupport', p_cemv_support) = 'UNRECOGNIZED'))
+    OR (p_cemv_support NOT IN (0, 1, 2))
+    OR (NOT plain AND (r_route_type < '!' OR right(r_route_type, 1) < '!' OR r_route_color < '!' OR right(r_route_color, 1) < '!' OR r_route_text_color < '!' OR right(r_route_text_color, 1) < '!' OR r_route_sort_order < '!' OR right(r_route_sort_order, 1) < '!' OR r_continuous_pickup < '!' OR right(r_continuous_pickup, 1) < '!' OR r_continuous_drop_off < '!' OR right(r_continuous_drop_off, 1) < '!' OR r_cemv_support < '!' OR right(r_cemv_support, 1) < '!' OR regexp_matches(concat_ws(',', r_route_id, r_agency_id, r_network_id), '[^\x20-\x7E]|(?:^|,) | (?:,|$)') OR regexp_matches(concat_ws(chr(65535), r_route_short_name, r_route_long_name, r_route_desc, r_route_url), '[\x00-\x1F\x{FFFD}]|(?:^|\x{FFFF}) | (?:\x{FFFF}|$)'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id') AS notice
-  FROM w WHERE r_route_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_agency_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_agency_id, chr(10)) OR contains(r_agency_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_agency_id) <> r_agency_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_short_name, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_short_name, chr(10)) OR contains(r_route_short_name, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_short_name) <> r_route_short_name
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_long_name, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_long_name, chr(10)) OR contains(r_route_long_name, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_long_name) <> r_route_long_name
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_desc, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_desc, chr(10)) OR contains(r_route_desc, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_desc) <> r_route_desc
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type') AS notice
-  FROM w WHERE r_route_type IS NULL AND p_route_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_type, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_type, chr(10)) OR contains(r_route_type, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_type) <> r_route_type
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', CASE WHEN plain THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS notice
-  FROM w WHERE r_route_type IS NOT NULL AND p_route_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', p_route_type::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsRouteType', p_route_type) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_url, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_url, chr(10)) OR contains(r_route_url, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_url) <> r_route_url
-  UNION ALL
-  SELECT csv_row_number, 'invalid_url' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END) AS notice
-  FROM w WHERE r_route_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END)
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_color, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_color, chr(10)) OR contains(r_route_color, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_color) <> r_route_color
-  UNION ALL
-  SELECT csv_row_number, 'invalid_color' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', CASE WHEN plain THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS notice
-  FROM w WHERE r_route_color IS NOT NULL AND p_route_color IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_text_color, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_text_color, chr(10)) OR contains(r_route_text_color, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_text_color) <> r_route_text_color
-  UNION ALL
-  SELECT csv_row_number, 'invalid_color' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', CASE WHEN plain THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS notice
-  FROM w WHERE r_route_text_color IS NOT NULL AND p_route_text_color IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_sort_order, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_sort_order, chr(10)) OR contains(r_route_sort_order, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_sort_order) <> r_route_sort_order
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', CASE WHEN plain THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS notice
-  FROM w WHERE r_route_sort_order IS NOT NULL AND p_route_sort_order IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_route_sort_order::INTEGER)) AS notice
-  FROM w WHERE p_route_sort_order < 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND contains(r_continuous_pickup, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS notice
-  FROM w WHERE r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', p_continuous_pickup::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_pickup) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND contains(r_continuous_drop_off, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS notice
-  FROM w WHERE r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', p_continuous_drop_off::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_drop_off) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_network_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_network_id, chr(10)) OR contains(r_network_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_network_id) <> r_network_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support) AS notice
-  FROM w WHERE NOT plain AND contains(r_cemv_support, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support) AS notice
-  FROM w WHERE NOT plain AND (contains(r_cemv_support, chr(10)) OR contains(r_cemv_support, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_cemv_support) <> r_cemv_support
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', CASE WHEN plain THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS notice
-  FROM w WHERE r_cemv_support IS NOT NULL AND p_cemv_support IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', p_cemv_support::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsContactlessEmvSupport', p_cemv_support) = 'UNRECOGNIZED'
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_route_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id')} END,
+    CASE WHEN NOT plain AND contains(r_route_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_agency_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id)} END,
+    CASE WHEN NOT plain AND (contains(r_agency_id, chr(10)) OR contains(r_agency_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_agency_id) <> r_agency_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', r_agency_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'agency_id', 'fieldValue', CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_route_short_name, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name)} END,
+    CASE WHEN NOT plain AND (contains(r_route_short_name, chr(10)) OR contains(r_route_short_name, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_short_name) <> r_route_short_name THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_short_name', 'fieldValue', r_route_short_name)} END,
+    CASE WHEN NOT plain AND contains(r_route_long_name, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name)} END,
+    CASE WHEN NOT plain AND (contains(r_route_long_name, chr(10)) OR contains(r_route_long_name, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_long_name) <> r_route_long_name THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_long_name', 'fieldValue', r_route_long_name)} END,
+    CASE WHEN NOT plain AND contains(r_route_desc, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc)} END,
+    CASE WHEN NOT plain AND (contains(r_route_desc, chr(10)) OR contains(r_route_desc, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_desc) <> r_route_desc THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_desc', 'fieldValue', r_route_desc)} END,
+    CASE WHEN r_route_type IS NULL AND p_route_type IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type')} END,
+    CASE WHEN NOT plain AND contains(r_route_type, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type)} END,
+    CASE WHEN NOT plain AND (contains(r_route_type, chr(10)) OR contains(r_route_type, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_type) <> r_route_type THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', r_route_type)} END,
+    CASE WHEN r_route_type IS NOT NULL AND p_route_type IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', CASE WHEN plain THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END)} END,
+    CASE WHEN p_route_type NOT IN (0, 1, 2, 3, 4, 5, 6, 7, 11, 12) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_type', 'fieldValue', p_route_type::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_route_url, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url)} END,
+    CASE WHEN NOT plain AND (contains(r_route_url, chr(10)) OR contains(r_route_url, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_url) <> r_route_url THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', r_route_url)} END,
+    CASE WHEN r_route_url IS NOT NULL AND NOT gtfs_vc_url_ok(CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END) THEN {'code': 'invalid_url', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_url', 'fieldValue', CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END)} END,
+    CASE WHEN NOT plain AND contains(r_route_color, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color)} END,
+    CASE WHEN NOT plain AND (contains(r_route_color, chr(10)) OR contains(r_route_color, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_color) <> r_route_color THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', r_route_color)} END,
+    CASE WHEN r_route_color IS NOT NULL AND p_route_color IS NULL THEN {'code': 'invalid_color', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_color', 'fieldValue', CASE WHEN plain THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END)} END,
+    CASE WHEN NOT plain AND contains(r_route_text_color, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color)} END,
+    CASE WHEN NOT plain AND (contains(r_route_text_color, chr(10)) OR contains(r_route_text_color, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_text_color) <> r_route_text_color THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', r_route_text_color)} END,
+    CASE WHEN r_route_text_color IS NOT NULL AND p_route_text_color IS NULL THEN {'code': 'invalid_color', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_text_color', 'fieldValue', CASE WHEN plain THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END)} END,
+    CASE WHEN NOT plain AND contains(r_route_sort_order, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order)} END,
+    CASE WHEN NOT plain AND (contains(r_route_sort_order, chr(10)) OR contains(r_route_sort_order, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_sort_order) <> r_route_sort_order THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', r_route_sort_order)} END,
+    CASE WHEN r_route_sort_order IS NOT NULL AND p_route_sort_order IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldValue', CASE WHEN plain THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END)} END,
+    CASE WHEN p_route_sort_order < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_sort_order', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_route_sort_order::INTEGER))} END,
+    CASE WHEN NOT plain AND contains(r_continuous_pickup, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END)} END,
+    CASE WHEN p_continuous_pickup NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', p_continuous_pickup::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_continuous_drop_off, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END)} END,
+    CASE WHEN p_continuous_drop_off NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', p_continuous_drop_off::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_network_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id)} END,
+    CASE WHEN NOT plain AND (contains(r_network_id, chr(10)) OR contains(r_network_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_network_id) <> r_network_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', r_network_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'network_id', 'fieldValue', CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_cemv_support, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support)} END,
+    CASE WHEN NOT plain AND (contains(r_cemv_support, chr(10)) OR contains(r_cemv_support, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_cemv_support) <> r_cemv_support THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', r_cemv_support)} END,
+    CASE WHEN r_cemv_support IS NOT NULL AND p_cemv_support IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', CASE WHEN plain THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END)} END,
+    CASE WHEN p_cemv_support NOT IN (0, 1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'routes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cemv_support', 'fieldValue', p_cemv_support::INTEGER)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of routes.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_routes() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END)::VARCHAR AS route_id,
-  (CASE WHEN plain THEN r_agency_id ELSE gtfs_vc_trim(r_agency_id) END)::VARCHAR AS agency_id,
-  (CASE WHEN plain THEN r_route_short_name ELSE gtfs_vc_trim(r_route_short_name) END)::VARCHAR AS route_short_name,
-  (CASE WHEN plain THEN r_route_long_name ELSE gtfs_vc_trim(r_route_long_name) END)::VARCHAR AS route_long_name,
-  (CASE WHEN plain THEN r_route_desc ELSE gtfs_vc_trim(r_route_desc) END)::VARCHAR AS route_desc,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_id) ELSE r_route_id END)::VARCHAR AS route_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_agency_id) ELSE r_agency_id END)::VARCHAR AS agency_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_short_name) ELSE r_route_short_name END)::VARCHAR AS route_short_name,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_long_name) ELSE r_route_long_name END)::VARCHAR AS route_long_name,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_desc) ELSE r_route_desc END)::VARCHAR AS route_desc,
   p_route_type AS route_type,
-  (CASE WHEN plain THEN r_route_url ELSE gtfs_vc_trim(r_route_url) END)::VARCHAR AS route_url,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_url) ELSE r_route_url END)::VARCHAR AS route_url,
   p_route_color AS route_color,
   p_route_text_color AS route_text_color,
   p_route_sort_order AS route_sort_order,
   p_continuous_pickup AS continuous_pickup,
   p_continuous_drop_off AS continuous_drop_off,
-  (CASE WHEN plain THEN r_network_id ELSE gtfs_vc_trim(r_network_id) END)::VARCHAR AS network_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_network_id) ELSE r_network_id END)::VARCHAR AS network_id,
   p_cemv_support AS cemv_support
 FROM gtfs_vc_wide_routes w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of trips.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -2949,325 +2291,115 @@ FROM (
       nullif(d.fields[p.pos[13]], '') AS r_safe_duration_offset
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of trips.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_trips() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_trips
   WHERE row_length IS NULL AND (
     (r_trip_id IS NULL)
-    OR (NOT plain AND contains(r_trip_id, chr(65533)))
-    OR (NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]'))
     OR (r_route_id IS NULL)
-    OR (NOT plain AND contains(r_route_id, chr(65533)))
-    OR (NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]'))
     OR (r_service_id IS NULL)
-    OR (NOT plain AND contains(r_service_id, chr(65533)))
-    OR (NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]'))
     OR (r_trip_headsign IS NULL)
-    OR (NOT plain AND contains(r_trip_headsign, chr(65533)))
-    OR (NOT plain AND (contains(r_trip_headsign, chr(10)) OR contains(r_trip_headsign, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_trip_headsign) <> r_trip_headsign)
-    OR (NOT plain AND contains(r_trip_short_name, chr(65533)))
-    OR (NOT plain AND (contains(r_trip_short_name, chr(10)) OR contains(r_trip_short_name, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_trip_short_name) <> r_trip_short_name)
-    OR (NOT plain AND contains(r_direction_id, chr(65533)))
-    OR (NOT plain AND (contains(r_direction_id, chr(10)) OR contains(r_direction_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_direction_id) <> r_direction_id)
     OR (r_direction_id IS NOT NULL AND p_direction_id IS NULL)
-    OR (gtfs_validation_enum_name('GtfsTripDirectionId', p_direction_id) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_block_id, chr(65533)))
-    OR (NOT plain AND (contains(r_block_id, chr(10)) OR contains(r_block_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_block_id) <> r_block_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_shape_id, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_wheelchair_accessible, chr(65533)))
-    OR (NOT plain AND (contains(r_wheelchair_accessible, chr(10)) OR contains(r_wheelchair_accessible, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_wheelchair_accessible) <> r_wheelchair_accessible)
+    OR (p_direction_id NOT IN (0, 1))
     OR (r_wheelchair_accessible IS NOT NULL AND p_wheelchair_accessible IS NULL)
-    OR (gtfs_validation_enum_name('GtfsWheelchairBoarding', p_wheelchair_accessible) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_bikes_allowed, chr(65533)))
-    OR (NOT plain AND (contains(r_bikes_allowed, chr(10)) OR contains(r_bikes_allowed, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_bikes_allowed) <> r_bikes_allowed)
+    OR (p_wheelchair_accessible NOT IN (0, 1, 2))
     OR (r_bikes_allowed IS NOT NULL AND p_bikes_allowed IS NULL)
-    OR (gtfs_validation_enum_name('GtfsBikesAllowed', p_bikes_allowed) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_cars_allowed, chr(65533)))
-    OR (NOT plain AND (contains(r_cars_allowed, chr(10)) OR contains(r_cars_allowed, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_cars_allowed) <> r_cars_allowed)
+    OR (p_bikes_allowed NOT IN (0, 1, 2))
     OR (r_cars_allowed IS NOT NULL AND p_cars_allowed IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCarsAllowed', p_cars_allowed) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_safe_duration_factor, chr(65533)))
-    OR (NOT plain AND (contains(r_safe_duration_factor, chr(10)) OR contains(r_safe_duration_factor, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_safe_duration_factor) <> r_safe_duration_factor)
+    OR (p_cars_allowed NOT IN (0, 1, 2))
     OR (r_safe_duration_factor IS NOT NULL AND p_safe_duration_factor IS NULL)
-    OR (NOT plain AND contains(r_safe_duration_offset, chr(65533)))
-    OR (NOT plain AND (contains(r_safe_duration_offset, chr(10)) OR contains(r_safe_duration_offset, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_safe_duration_offset) <> r_safe_duration_offset)
-    OR (r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL))
+    OR (r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL)
+    OR (NOT plain AND (r_direction_id < '!' OR right(r_direction_id, 1) < '!' OR r_wheelchair_accessible < '!' OR right(r_wheelchair_accessible, 1) < '!' OR r_bikes_allowed < '!' OR right(r_bikes_allowed, 1) < '!' OR r_cars_allowed < '!' OR right(r_cars_allowed, 1) < '!' OR r_safe_duration_factor < '!' OR right(r_safe_duration_factor, 1) < '!' OR r_safe_duration_offset < '!' OR right(r_safe_duration_offset, 1) < '!' OR regexp_matches(concat_ws(',', r_trip_id, r_route_id, r_service_id, r_block_id, r_shape_id), '[^\x20-\x7E]|(?:^|,) | (?:,|$)') OR regexp_matches(concat_ws(chr(65535), r_trip_headsign, r_trip_short_name), '[\x00-\x1F\x{FFFD}]|(?:^|\x{FFFF}) | (?:\x{FFFF}|$)'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id') AS notice
-  FROM w WHERE r_trip_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_trip_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id') AS notice
-  FROM w WHERE r_route_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_route_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id') AS notice
-  FROM w WHERE r_service_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_service_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_recommended_field' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign') AS notice
-  FROM w WHERE r_trip_headsign IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign) AS notice
-  FROM w WHERE NOT plain AND contains(r_trip_headsign, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign) AS notice
-  FROM w WHERE NOT plain AND (contains(r_trip_headsign, chr(10)) OR contains(r_trip_headsign, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_trip_headsign) <> r_trip_headsign
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name) AS notice
-  FROM w WHERE NOT plain AND contains(r_trip_short_name, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name) AS notice
-  FROM w WHERE NOT plain AND (contains(r_trip_short_name, chr(10)) OR contains(r_trip_short_name, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_trip_short_name) <> r_trip_short_name
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_direction_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_direction_id, chr(10)) OR contains(r_direction_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_direction_id) <> r_direction_id
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', CASE WHEN plain THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS notice
-  FROM w WHERE r_direction_id IS NOT NULL AND p_direction_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', p_direction_id::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsTripDirectionId', p_direction_id) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_block_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_block_id, chr(10)) OR contains(r_block_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_block_id) <> r_block_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible) AS notice
-  FROM w WHERE NOT plain AND contains(r_wheelchair_accessible, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible) AS notice
-  FROM w WHERE NOT plain AND (contains(r_wheelchair_accessible, chr(10)) OR contains(r_wheelchair_accessible, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_wheelchair_accessible) <> r_wheelchair_accessible
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', CASE WHEN plain THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS notice
-  FROM w WHERE r_wheelchair_accessible IS NOT NULL AND p_wheelchair_accessible IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', p_wheelchair_accessible::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsWheelchairBoarding', p_wheelchair_accessible) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed) AS notice
-  FROM w WHERE NOT plain AND contains(r_bikes_allowed, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed) AS notice
-  FROM w WHERE NOT plain AND (contains(r_bikes_allowed, chr(10)) OR contains(r_bikes_allowed, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_bikes_allowed) <> r_bikes_allowed
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', CASE WHEN plain THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS notice
-  FROM w WHERE r_bikes_allowed IS NOT NULL AND p_bikes_allowed IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', p_bikes_allowed::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsBikesAllowed', p_bikes_allowed) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed) AS notice
-  FROM w WHERE NOT plain AND contains(r_cars_allowed, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed) AS notice
-  FROM w WHERE NOT plain AND (contains(r_cars_allowed, chr(10)) OR contains(r_cars_allowed, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_cars_allowed) <> r_cars_allowed
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', CASE WHEN plain THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS notice
-  FROM w WHERE r_cars_allowed IS NOT NULL AND p_cars_allowed IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', p_cars_allowed::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCarsAllowed', p_cars_allowed) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor) AS notice
-  FROM w WHERE NOT plain AND contains(r_safe_duration_factor, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor) AS notice
-  FROM w WHERE NOT plain AND (contains(r_safe_duration_factor, chr(10)) OR contains(r_safe_duration_factor, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_safe_duration_factor) <> r_safe_duration_factor
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', CASE WHEN plain THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS notice
-  FROM w WHERE r_safe_duration_factor IS NOT NULL AND p_safe_duration_factor IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset) AS notice
-  FROM w WHERE NOT plain AND contains(r_safe_duration_offset, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset) AS notice
-  FROM w WHERE NOT plain AND (contains(r_safe_duration_offset, chr(10)) OR contains(r_safe_duration_offset, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_safe_duration_offset) <> r_safe_duration_offset
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', CASE WHEN plain THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END) AS notice
-  FROM w WHERE r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_trip_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id')} END,
+    CASE WHEN NOT plain AND contains(r_trip_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END)} END,
+    CASE WHEN r_route_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id')} END,
+    CASE WHEN NOT plain AND contains(r_route_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND (contains(r_route_id, chr(10)) OR contains(r_route_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_route_id) <> r_route_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', r_route_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'route_id', 'fieldValue', CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END)} END,
+    CASE WHEN r_service_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id')} END,
+    CASE WHEN NOT plain AND contains(r_service_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)} END,
+    CASE WHEN r_trip_headsign IS NULL THEN {'code': 'missing_recommended_field', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign')} END,
+    CASE WHEN NOT plain AND contains(r_trip_headsign, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign)} END,
+    CASE WHEN NOT plain AND (contains(r_trip_headsign, chr(10)) OR contains(r_trip_headsign, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_trip_headsign) <> r_trip_headsign THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_headsign', 'fieldValue', r_trip_headsign)} END,
+    CASE WHEN NOT plain AND contains(r_trip_short_name, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name)} END,
+    CASE WHEN NOT plain AND (contains(r_trip_short_name, chr(10)) OR contains(r_trip_short_name, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_trip_short_name) <> r_trip_short_name THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_short_name', 'fieldValue', r_trip_short_name)} END,
+    CASE WHEN NOT plain AND contains(r_direction_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id)} END,
+    CASE WHEN NOT plain AND (contains(r_direction_id, chr(10)) OR contains(r_direction_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_direction_id) <> r_direction_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', r_direction_id)} END,
+    CASE WHEN r_direction_id IS NOT NULL AND p_direction_id IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', CASE WHEN plain THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END)} END,
+    CASE WHEN p_direction_id NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'direction_id', 'fieldValue', p_direction_id::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_block_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id)} END,
+    CASE WHEN NOT plain AND (contains(r_block_id, chr(10)) OR contains(r_block_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_block_id) <> r_block_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', r_block_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'block_id', 'fieldValue', CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_shape_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_wheelchair_accessible, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible)} END,
+    CASE WHEN NOT plain AND (contains(r_wheelchair_accessible, chr(10)) OR contains(r_wheelchair_accessible, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_wheelchair_accessible) <> r_wheelchair_accessible THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', r_wheelchair_accessible)} END,
+    CASE WHEN r_wheelchair_accessible IS NOT NULL AND p_wheelchair_accessible IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', CASE WHEN plain THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END)} END,
+    CASE WHEN p_wheelchair_accessible NOT IN (0, 1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wheelchair_accessible', 'fieldValue', p_wheelchair_accessible::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_bikes_allowed, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed)} END,
+    CASE WHEN NOT plain AND (contains(r_bikes_allowed, chr(10)) OR contains(r_bikes_allowed, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_bikes_allowed) <> r_bikes_allowed THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', r_bikes_allowed)} END,
+    CASE WHEN r_bikes_allowed IS NOT NULL AND p_bikes_allowed IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', CASE WHEN plain THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END)} END,
+    CASE WHEN p_bikes_allowed NOT IN (0, 1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'bikes_allowed', 'fieldValue', p_bikes_allowed::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_cars_allowed, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed)} END,
+    CASE WHEN NOT plain AND (contains(r_cars_allowed, chr(10)) OR contains(r_cars_allowed, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_cars_allowed) <> r_cars_allowed THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', r_cars_allowed)} END,
+    CASE WHEN r_cars_allowed IS NOT NULL AND p_cars_allowed IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', CASE WHEN plain THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END)} END,
+    CASE WHEN p_cars_allowed NOT IN (0, 1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'cars_allowed', 'fieldValue', p_cars_allowed::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_safe_duration_factor, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor)} END,
+    CASE WHEN NOT plain AND (contains(r_safe_duration_factor, chr(10)) OR contains(r_safe_duration_factor, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_safe_duration_factor) <> r_safe_duration_factor THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', r_safe_duration_factor)} END,
+    CASE WHEN r_safe_duration_factor IS NOT NULL AND p_safe_duration_factor IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_factor', 'fieldValue', CASE WHEN plain THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END)} END,
+    CASE WHEN NOT plain AND contains(r_safe_duration_offset, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset)} END,
+    CASE WHEN NOT plain AND (contains(r_safe_duration_offset, chr(10)) OR contains(r_safe_duration_offset, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_safe_duration_offset) <> r_safe_duration_offset THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', r_safe_duration_offset)} END,
+    CASE WHEN r_safe_duration_offset IS NOT NULL AND p_safe_duration_offset IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'trips.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'safe_duration_offset', 'fieldValue', CASE WHEN plain THEN r_safe_duration_offset ELSE gtfs_vc_trim(r_safe_duration_offset) END)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of trips.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_trips() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END)::VARCHAR AS trip_id,
-  (CASE WHEN plain THEN r_route_id ELSE gtfs_vc_trim(r_route_id) END)::VARCHAR AS route_id,
-  (CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)::VARCHAR AS service_id,
-  (CASE WHEN plain THEN r_trip_headsign ELSE gtfs_vc_trim(r_trip_headsign) END)::VARCHAR AS trip_headsign,
-  (CASE WHEN plain THEN r_trip_short_name ELSE gtfs_vc_trim(r_trip_short_name) END)::VARCHAR AS trip_short_name,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_trip_id) ELSE r_trip_id END)::VARCHAR AS trip_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_route_id) ELSE r_route_id END)::VARCHAR AS route_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_service_id) ELSE r_service_id END)::VARCHAR AS service_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_trip_headsign) ELSE r_trip_headsign END)::VARCHAR AS trip_headsign,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_trip_short_name) ELSE r_trip_short_name END)::VARCHAR AS trip_short_name,
   p_direction_id AS direction_id,
-  (CASE WHEN plain THEN r_block_id ELSE gtfs_vc_trim(r_block_id) END)::VARCHAR AS block_id,
-  (CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END)::VARCHAR AS shape_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_block_id) ELSE r_block_id END)::VARCHAR AS block_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_shape_id) ELSE r_shape_id END)::VARCHAR AS shape_id,
   p_wheelchair_accessible AS wheelchair_accessible,
   p_bikes_allowed AS bikes_allowed,
   p_cars_allowed AS cars_allowed,
   p_safe_duration_factor AS safe_duration_factor,
   p_safe_duration_offset AS safe_duration_offset
 FROM gtfs_vc_wide_trips w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of stop_times.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -3364,427 +2496,134 @@ FROM (
       nullif(d.fields[p.pos[18]], '') AS r_drop_off_booking_rule_id
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of stop_times.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_stop_times() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_stop_times
   WHERE row_length IS NULL AND (
     (r_trip_id IS NULL)
-    OR (NOT plain AND contains(r_trip_id, chr(65533)))
-    OR (NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_arrival_time, chr(65533)))
-    OR (NOT plain AND (contains(r_arrival_time, chr(10)) OR contains(r_arrival_time, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_arrival_time) <> r_arrival_time)
     OR (r_arrival_time IS NOT NULL AND p_arrival_time IS NULL)
-    OR (NOT plain AND contains(r_departure_time, chr(65533)))
-    OR (NOT plain AND (contains(r_departure_time, chr(10)) OR contains(r_departure_time, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_departure_time) <> r_departure_time)
     OR (r_departure_time IS NOT NULL AND p_departure_time IS NULL)
-    OR (NOT plain AND contains(r_stop_id, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_location_group_id, chr(65533)))
-    OR (NOT plain AND (contains(r_location_group_id, chr(10)) OR contains(r_location_group_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_location_group_id) <> r_location_group_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_location_id, chr(65533)))
-    OR (NOT plain AND (contains(r_location_id, chr(10)) OR contains(r_location_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_location_id) <> r_location_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END, '[^\x20-\x7E]'))
     OR (r_stop_sequence IS NULL AND p_stop_sequence IS NULL)
-    OR (NOT plain AND contains(r_stop_sequence, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_sequence, chr(10)) OR contains(r_stop_sequence, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_sequence) <> r_stop_sequence)
     OR (r_stop_sequence IS NOT NULL AND p_stop_sequence IS NULL)
     OR (p_stop_sequence < 0)
-    OR (NOT plain AND contains(r_stop_headsign, chr(65533)))
-    OR (NOT plain AND (contains(r_stop_headsign, chr(10)) OR contains(r_stop_headsign, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_stop_headsign) <> r_stop_headsign)
-    OR (NOT plain AND contains(r_start_pickup_drop_off_window, chr(65533)))
-    OR (NOT plain AND (contains(r_start_pickup_drop_off_window, chr(10)) OR contains(r_start_pickup_drop_off_window, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_start_pickup_drop_off_window) <> r_start_pickup_drop_off_window)
     OR (r_start_pickup_drop_off_window IS NOT NULL AND p_start_pickup_drop_off_window IS NULL)
-    OR (NOT plain AND contains(r_end_pickup_drop_off_window, chr(65533)))
-    OR (NOT plain AND (contains(r_end_pickup_drop_off_window, chr(10)) OR contains(r_end_pickup_drop_off_window, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_end_pickup_drop_off_window) <> r_end_pickup_drop_off_window)
     OR (r_end_pickup_drop_off_window IS NOT NULL AND p_end_pickup_drop_off_window IS NULL)
-    OR (NOT plain AND contains(r_pickup_type, chr(65533)))
-    OR (NOT plain AND (contains(r_pickup_type, chr(10)) OR contains(r_pickup_type, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_pickup_type) <> r_pickup_type)
     OR (r_pickup_type IS NOT NULL AND p_pickup_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsPickupDropOff', p_pickup_type) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_drop_off_type, chr(65533)))
-    OR (NOT plain AND (contains(r_drop_off_type, chr(10)) OR contains(r_drop_off_type, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_drop_off_type) <> r_drop_off_type)
+    OR (p_pickup_type NOT IN (0, 1, 2, 3))
     OR (r_drop_off_type IS NOT NULL AND p_drop_off_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsPickupDropOff', p_drop_off_type) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_continuous_pickup, chr(65533)))
-    OR (NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup)
+    OR (p_drop_off_type NOT IN (0, 1, 2, 3))
     OR (r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_pickup) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_continuous_drop_off, chr(65533)))
-    OR (NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off)
+    OR (p_continuous_pickup NOT IN (0, 1, 2, 3))
     OR (r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL)
-    OR (gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_drop_off) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_shape_dist_traveled, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled)
+    OR (p_continuous_drop_off NOT IN (0, 1, 2, 3))
     OR (r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL)
     OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0)
-    OR (NOT plain AND contains(r_timepoint, chr(65533)))
-    OR (NOT plain AND (contains(r_timepoint, chr(10)) OR contains(r_timepoint, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_timepoint) <> r_timepoint)
     OR (r_timepoint IS NOT NULL AND p_timepoint IS NULL)
-    OR (gtfs_validation_enum_name('GtfsStopTimeTimepoint', p_timepoint) = 'UNRECOGNIZED')
-    OR (NOT plain AND contains(r_pickup_booking_rule_id, chr(65533)))
-    OR (NOT plain AND (contains(r_pickup_booking_rule_id, chr(10)) OR contains(r_pickup_booking_rule_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_pickup_booking_rule_id) <> r_pickup_booking_rule_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END, '[^\x20-\x7E]'))
-    OR (NOT plain AND contains(r_drop_off_booking_rule_id, chr(65533)))
-    OR (NOT plain AND (contains(r_drop_off_booking_rule_id, chr(10)) OR contains(r_drop_off_booking_rule_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_drop_off_booking_rule_id) <> r_drop_off_booking_rule_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END, '[^\x20-\x7E]')))
+    OR (p_timepoint NOT IN (0, 1))
+    OR (NOT plain AND (r_arrival_time < '!' OR right(r_arrival_time, 1) < '!' OR r_departure_time < '!' OR right(r_departure_time, 1) < '!' OR r_stop_sequence < '!' OR right(r_stop_sequence, 1) < '!' OR r_start_pickup_drop_off_window < '!' OR right(r_start_pickup_drop_off_window, 1) < '!' OR r_end_pickup_drop_off_window < '!' OR right(r_end_pickup_drop_off_window, 1) < '!' OR r_pickup_type < '!' OR right(r_pickup_type, 1) < '!' OR r_drop_off_type < '!' OR right(r_drop_off_type, 1) < '!' OR r_continuous_pickup < '!' OR right(r_continuous_pickup, 1) < '!' OR r_continuous_drop_off < '!' OR right(r_continuous_drop_off, 1) < '!' OR r_shape_dist_traveled < '!' OR right(r_shape_dist_traveled, 1) < '!' OR r_timepoint < '!' OR right(r_timepoint, 1) < '!' OR regexp_matches(concat_ws(',', r_trip_id, r_stop_id, r_location_group_id, r_location_id, r_pickup_booking_rule_id, r_drop_off_booking_rule_id), '[^\x20-\x7E]|(?:^|,) | (?:,|$)') OR regexp_matches(r_stop_headsign, '[\x00-\x1F\x{FFFD}]|^ | $'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id') AS notice
-  FROM w WHERE r_trip_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_trip_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time) AS notice
-  FROM w WHERE NOT plain AND contains(r_arrival_time, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time) AS notice
-  FROM w WHERE NOT plain AND (contains(r_arrival_time, chr(10)) OR contains(r_arrival_time, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_arrival_time) <> r_arrival_time
-  UNION ALL
-  SELECT csv_row_number, 'invalid_time' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', CASE WHEN plain THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END) AS notice
-  FROM w WHERE r_arrival_time IS NOT NULL AND p_arrival_time IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time) AS notice
-  FROM w WHERE NOT plain AND contains(r_departure_time, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time) AS notice
-  FROM w WHERE NOT plain AND (contains(r_departure_time, chr(10)) OR contains(r_departure_time, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_departure_time) <> r_departure_time
-  UNION ALL
-  SELECT csv_row_number, 'invalid_time' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', CASE WHEN plain THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END) AS notice
-  FROM w WHERE r_departure_time IS NOT NULL AND p_departure_time IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_location_group_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_location_group_id, chr(10)) OR contains(r_location_group_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_location_group_id) <> r_location_group_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_location_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_location_id, chr(10)) OR contains(r_location_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_location_id) <> r_location_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence') AS notice
-  FROM w WHERE r_stop_sequence IS NULL AND p_stop_sequence IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_sequence, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_sequence, chr(10)) OR contains(r_stop_sequence, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_sequence) <> r_stop_sequence
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', CASE WHEN plain THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS notice
-  FROM w WHERE r_stop_sequence IS NOT NULL AND p_stop_sequence IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_stop_sequence::INTEGER)) AS notice
-  FROM w WHERE p_stop_sequence < 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign) AS notice
-  FROM w WHERE NOT plain AND contains(r_stop_headsign, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign) AS notice
-  FROM w WHERE NOT plain AND (contains(r_stop_headsign, chr(10)) OR contains(r_stop_headsign, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_stop_headsign) <> r_stop_headsign
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND contains(r_start_pickup_drop_off_window, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND (contains(r_start_pickup_drop_off_window, chr(10)) OR contains(r_start_pickup_drop_off_window, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_start_pickup_drop_off_window) <> r_start_pickup_drop_off_window
-  UNION ALL
-  SELECT csv_row_number, 'invalid_time' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', CASE WHEN plain THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS notice
-  FROM w WHERE r_start_pickup_drop_off_window IS NOT NULL AND p_start_pickup_drop_off_window IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND contains(r_end_pickup_drop_off_window, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND (contains(r_end_pickup_drop_off_window, chr(10)) OR contains(r_end_pickup_drop_off_window, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_end_pickup_drop_off_window) <> r_end_pickup_drop_off_window
-  UNION ALL
-  SELECT csv_row_number, 'invalid_time' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', CASE WHEN plain THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS notice
-  FROM w WHERE r_end_pickup_drop_off_window IS NOT NULL AND p_end_pickup_drop_off_window IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type) AS notice
-  FROM w WHERE NOT plain AND contains(r_pickup_type, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type) AS notice
-  FROM w WHERE NOT plain AND (contains(r_pickup_type, chr(10)) OR contains(r_pickup_type, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_pickup_type) <> r_pickup_type
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', CASE WHEN plain THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS notice
-  FROM w WHERE r_pickup_type IS NOT NULL AND p_pickup_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', p_pickup_type::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsPickupDropOff', p_pickup_type) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type) AS notice
-  FROM w WHERE NOT plain AND contains(r_drop_off_type, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type) AS notice
-  FROM w WHERE NOT plain AND (contains(r_drop_off_type, chr(10)) OR contains(r_drop_off_type, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_drop_off_type) <> r_drop_off_type
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', CASE WHEN plain THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS notice
-  FROM w WHERE r_drop_off_type IS NOT NULL AND p_drop_off_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', p_drop_off_type::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsPickupDropOff', p_drop_off_type) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND contains(r_continuous_pickup, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS notice
-  FROM w WHERE r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', p_continuous_pickup::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_pickup) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND contains(r_continuous_drop_off, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS notice
-  FROM w WHERE r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', p_continuous_drop_off::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsContinuousPickupDropOff', p_continuous_drop_off) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_dist_traveled, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS notice
-  FROM w WHERE r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_shape_dist_traveled)) AS notice
-  FROM w WHERE gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint) AS notice
-  FROM w WHERE NOT plain AND contains(r_timepoint, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint) AS notice
-  FROM w WHERE NOT plain AND (contains(r_timepoint, chr(10)) OR contains(r_timepoint, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_timepoint) <> r_timepoint
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', CASE WHEN plain THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS notice
-  FROM w WHERE r_timepoint IS NOT NULL AND p_timepoint IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', p_timepoint::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsStopTimeTimepoint', p_timepoint) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_pickup_booking_rule_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_pickup_booking_rule_id, chr(10)) OR contains(r_pickup_booking_rule_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_pickup_booking_rule_id) <> r_pickup_booking_rule_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_drop_off_booking_rule_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_drop_off_booking_rule_id, chr(10)) OR contains(r_drop_off_booking_rule_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_drop_off_booking_rule_id) <> r_drop_off_booking_rule_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END, '[^\x20-\x7E]')
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_trip_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id')} END,
+    CASE WHEN NOT plain AND contains(r_trip_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND (contains(r_trip_id, chr(10)) OR contains(r_trip_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_trip_id) <> r_trip_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', r_trip_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'trip_id', 'fieldValue', CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_arrival_time, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time)} END,
+    CASE WHEN NOT plain AND (contains(r_arrival_time, chr(10)) OR contains(r_arrival_time, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_arrival_time) <> r_arrival_time THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', r_arrival_time)} END,
+    CASE WHEN r_arrival_time IS NOT NULL AND p_arrival_time IS NULL THEN {'code': 'invalid_time', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'arrival_time', 'fieldValue', CASE WHEN plain THEN r_arrival_time ELSE gtfs_vc_trim(r_arrival_time) END)} END,
+    CASE WHEN NOT plain AND contains(r_departure_time, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time)} END,
+    CASE WHEN NOT plain AND (contains(r_departure_time, chr(10)) OR contains(r_departure_time, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_departure_time) <> r_departure_time THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', r_departure_time)} END,
+    CASE WHEN r_departure_time IS NOT NULL AND p_departure_time IS NULL THEN {'code': 'invalid_time', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'departure_time', 'fieldValue', CASE WHEN plain THEN r_departure_time ELSE gtfs_vc_trim(r_departure_time) END)} END,
+    CASE WHEN NOT plain AND contains(r_stop_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_id, chr(10)) OR contains(r_stop_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_id) <> r_stop_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', r_stop_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_id', 'fieldValue', CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_location_group_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id)} END,
+    CASE WHEN NOT plain AND (contains(r_location_group_id, chr(10)) OR contains(r_location_group_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_location_group_id) <> r_location_group_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', r_location_group_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_group_id', 'fieldValue', CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_location_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id)} END,
+    CASE WHEN NOT plain AND (contains(r_location_id, chr(10)) OR contains(r_location_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_location_id) <> r_location_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', r_location_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'location_id', 'fieldValue', CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END)} END,
+    CASE WHEN r_stop_sequence IS NULL AND p_stop_sequence IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence')} END,
+    CASE WHEN NOT plain AND contains(r_stop_sequence, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_sequence, chr(10)) OR contains(r_stop_sequence, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_sequence) <> r_stop_sequence THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', r_stop_sequence)} END,
+    CASE WHEN r_stop_sequence IS NOT NULL AND p_stop_sequence IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldValue', CASE WHEN plain THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END)} END,
+    CASE WHEN p_stop_sequence < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_sequence', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_stop_sequence::INTEGER))} END,
+    CASE WHEN NOT plain AND contains(r_stop_headsign, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign)} END,
+    CASE WHEN NOT plain AND (contains(r_stop_headsign, chr(10)) OR contains(r_stop_headsign, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_stop_headsign) <> r_stop_headsign THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'stop_headsign', 'fieldValue', r_stop_headsign)} END,
+    CASE WHEN NOT plain AND contains(r_start_pickup_drop_off_window, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window)} END,
+    CASE WHEN NOT plain AND (contains(r_start_pickup_drop_off_window, chr(10)) OR contains(r_start_pickup_drop_off_window, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_start_pickup_drop_off_window) <> r_start_pickup_drop_off_window THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', r_start_pickup_drop_off_window)} END,
+    CASE WHEN r_start_pickup_drop_off_window IS NOT NULL AND p_start_pickup_drop_off_window IS NULL THEN {'code': 'invalid_time', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_pickup_drop_off_window', 'fieldValue', CASE WHEN plain THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END)} END,
+    CASE WHEN NOT plain AND contains(r_end_pickup_drop_off_window, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window)} END,
+    CASE WHEN NOT plain AND (contains(r_end_pickup_drop_off_window, chr(10)) OR contains(r_end_pickup_drop_off_window, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_end_pickup_drop_off_window) <> r_end_pickup_drop_off_window THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', r_end_pickup_drop_off_window)} END,
+    CASE WHEN r_end_pickup_drop_off_window IS NOT NULL AND p_end_pickup_drop_off_window IS NULL THEN {'code': 'invalid_time', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_pickup_drop_off_window', 'fieldValue', CASE WHEN plain THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END)} END,
+    CASE WHEN NOT plain AND contains(r_pickup_type, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type)} END,
+    CASE WHEN NOT plain AND (contains(r_pickup_type, chr(10)) OR contains(r_pickup_type, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_pickup_type) <> r_pickup_type THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', r_pickup_type)} END,
+    CASE WHEN r_pickup_type IS NOT NULL AND p_pickup_type IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', CASE WHEN plain THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END)} END,
+    CASE WHEN p_pickup_type NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_type', 'fieldValue', p_pickup_type::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_drop_off_type, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type)} END,
+    CASE WHEN NOT plain AND (contains(r_drop_off_type, chr(10)) OR contains(r_drop_off_type, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_drop_off_type) <> r_drop_off_type THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', r_drop_off_type)} END,
+    CASE WHEN r_drop_off_type IS NOT NULL AND p_drop_off_type IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', CASE WHEN plain THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END)} END,
+    CASE WHEN p_drop_off_type NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_type', 'fieldValue', p_drop_off_type::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_continuous_pickup, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN NOT plain AND (contains(r_continuous_pickup, chr(10)) OR contains(r_continuous_pickup, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_continuous_pickup) <> r_continuous_pickup THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', r_continuous_pickup)} END,
+    CASE WHEN r_continuous_pickup IS NOT NULL AND p_continuous_pickup IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', CASE WHEN plain THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END)} END,
+    CASE WHEN p_continuous_pickup NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_pickup', 'fieldValue', p_continuous_pickup::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_continuous_drop_off, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN NOT plain AND (contains(r_continuous_drop_off, chr(10)) OR contains(r_continuous_drop_off, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_continuous_drop_off) <> r_continuous_drop_off THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', r_continuous_drop_off)} END,
+    CASE WHEN r_continuous_drop_off IS NOT NULL AND p_continuous_drop_off IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', CASE WHEN plain THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END)} END,
+    CASE WHEN p_continuous_drop_off NOT IN (0, 1, 2, 3) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'continuous_drop_off', 'fieldValue', p_continuous_drop_off::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_shape_dist_traveled, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END)} END,
+    CASE WHEN gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_shape_dist_traveled))} END,
+    CASE WHEN NOT plain AND contains(r_timepoint, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint)} END,
+    CASE WHEN NOT plain AND (contains(r_timepoint, chr(10)) OR contains(r_timepoint, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_timepoint) <> r_timepoint THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', r_timepoint)} END,
+    CASE WHEN r_timepoint IS NOT NULL AND p_timepoint IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', CASE WHEN plain THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END)} END,
+    CASE WHEN p_timepoint NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'timepoint', 'fieldValue', p_timepoint::INTEGER)} END,
+    CASE WHEN NOT plain AND contains(r_pickup_booking_rule_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id)} END,
+    CASE WHEN NOT plain AND (contains(r_pickup_booking_rule_id, chr(10)) OR contains(r_pickup_booking_rule_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_pickup_booking_rule_id) <> r_pickup_booking_rule_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', r_pickup_booking_rule_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'pickup_booking_rule_id', 'fieldValue', CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END)} END,
+    CASE WHEN NOT plain AND contains(r_drop_off_booking_rule_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id)} END,
+    CASE WHEN NOT plain AND (contains(r_drop_off_booking_rule_id, chr(10)) OR contains(r_drop_off_booking_rule_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_drop_off_booking_rule_id) <> r_drop_off_booking_rule_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', r_drop_off_booking_rule_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'stop_times.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'drop_off_booking_rule_id', 'fieldValue', CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of stop_times.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_stop_times() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_trip_id ELSE gtfs_vc_trim(r_trip_id) END)::VARCHAR AS trip_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_trip_id) ELSE r_trip_id END)::VARCHAR AS trip_id,
   p_arrival_time AS arrival_time,
   p_departure_time AS departure_time,
-  (CASE WHEN plain THEN r_stop_id ELSE gtfs_vc_trim(r_stop_id) END)::VARCHAR AS stop_id,
-  (CASE WHEN plain THEN r_location_group_id ELSE gtfs_vc_trim(r_location_group_id) END)::VARCHAR AS location_group_id,
-  (CASE WHEN plain THEN r_location_id ELSE gtfs_vc_trim(r_location_id) END)::VARCHAR AS location_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_id) ELSE r_stop_id END)::VARCHAR AS stop_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_location_group_id) ELSE r_location_group_id END)::VARCHAR AS location_group_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_location_id) ELSE r_location_id END)::VARCHAR AS location_id,
   p_stop_sequence AS stop_sequence,
-  (CASE WHEN plain THEN r_stop_headsign ELSE gtfs_vc_trim(r_stop_headsign) END)::VARCHAR AS stop_headsign,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_stop_headsign) ELSE r_stop_headsign END)::VARCHAR AS stop_headsign,
   p_start_pickup_drop_off_window AS start_pickup_drop_off_window,
   p_end_pickup_drop_off_window AS end_pickup_drop_off_window,
   p_pickup_type AS pickup_type,
@@ -3793,11 +2632,12 @@ SELECT w.csv_row_number,
   p_continuous_drop_off AS continuous_drop_off,
   p_shape_dist_traveled AS shape_dist_traveled,
   p_timepoint AS timepoint,
-  (CASE WHEN plain THEN r_pickup_booking_rule_id ELSE gtfs_vc_trim(r_pickup_booking_rule_id) END)::VARCHAR AS pickup_booking_rule_id,
-  (CASE WHEN plain THEN r_drop_off_booking_rule_id ELSE gtfs_vc_trim(r_drop_off_booking_rule_id) END)::VARCHAR AS drop_off_booking_rule_id
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_pickup_booking_rule_id) ELSE r_pickup_booking_rule_id END)::VARCHAR AS pickup_booking_rule_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_drop_off_booking_rule_id) ELSE r_drop_off_booking_rule_id END)::VARCHAR AS drop_off_booking_rule_id
 FROM gtfs_vc_wide_stop_times w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of shapes.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -3841,167 +2681,75 @@ FROM (
       nullif(d.fields[p.pos[5]], '') AS r_shape_dist_traveled
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of shapes.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_shapes() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_shapes
   WHERE row_length IS NULL AND (
     (r_shape_id IS NULL)
-    OR (NOT plain AND contains(r_shape_id, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]'))
     OR (r_shape_pt_lat IS NULL AND p_shape_pt_lat IS NULL)
-    OR (NOT plain AND contains(r_shape_pt_lat, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_pt_lat, chr(10)) OR contains(r_shape_pt_lat, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_pt_lat) <> r_shape_pt_lat)
     OR (r_shape_pt_lat IS NOT NULL AND p_shape_pt_lat IS NULL)
     OR (isnan(p_shape_pt_lat) OR NOT (-90 <= p_shape_pt_lat AND p_shape_pt_lat <= 90))
     OR (r_shape_pt_lon IS NULL AND p_shape_pt_lon IS NULL)
-    OR (NOT plain AND contains(r_shape_pt_lon, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_pt_lon, chr(10)) OR contains(r_shape_pt_lon, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_pt_lon) <> r_shape_pt_lon)
     OR (r_shape_pt_lon IS NOT NULL AND p_shape_pt_lon IS NULL)
     OR (isnan(p_shape_pt_lon) OR NOT (-180 <= p_shape_pt_lon AND p_shape_pt_lon <= 180))
     OR (r_shape_pt_sequence IS NULL AND p_shape_pt_sequence IS NULL)
-    OR (NOT plain AND contains(r_shape_pt_sequence, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_pt_sequence, chr(10)) OR contains(r_shape_pt_sequence, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_pt_sequence) <> r_shape_pt_sequence)
     OR (r_shape_pt_sequence IS NOT NULL AND p_shape_pt_sequence IS NULL)
     OR (p_shape_pt_sequence < 0)
-    OR (NOT plain AND contains(r_shape_dist_traveled, chr(65533)))
-    OR (NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled)
     OR (r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL)
-    OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0))
+    OR (gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0)
+    OR (NOT plain AND (r_shape_pt_lat < '!' OR right(r_shape_pt_lat, 1) < '!' OR r_shape_pt_lon < '!' OR right(r_shape_pt_lon, 1) < '!' OR r_shape_pt_sequence < '!' OR right(r_shape_pt_sequence, 1) < '!' OR r_shape_dist_traveled < '!' OR right(r_shape_dist_traveled, 1) < '!' OR regexp_matches(r_shape_id, '[^\x20-\x7E]|^ | $'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id') AS notice
-  FROM w WHERE r_shape_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat') AS notice
-  FROM w WHERE r_shape_pt_lat IS NULL AND p_shape_pt_lat IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_pt_lat, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_pt_lat, chr(10)) OR contains(r_shape_pt_lat, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_pt_lat) <> r_shape_pt_lat
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', CASE WHEN plain THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END) AS notice
-  FROM w WHERE r_shape_pt_lat IS NOT NULL AND p_shape_pt_lat IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldType', 'latitude within [-90, 90]', 'fieldValue', to_json(p_shape_pt_lat)) AS notice
-  FROM w WHERE isnan(p_shape_pt_lat) OR NOT (-90 <= p_shape_pt_lat AND p_shape_pt_lat <= 90)
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon') AS notice
-  FROM w WHERE r_shape_pt_lon IS NULL AND p_shape_pt_lon IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_pt_lon, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_pt_lon, chr(10)) OR contains(r_shape_pt_lon, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_pt_lon) <> r_shape_pt_lon
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', CASE WHEN plain THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS notice
-  FROM w WHERE r_shape_pt_lon IS NOT NULL AND p_shape_pt_lon IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldType', 'longitude within [-180, 180]', 'fieldValue', to_json(p_shape_pt_lon)) AS notice
-  FROM w WHERE isnan(p_shape_pt_lon) OR NOT (-180 <= p_shape_pt_lon AND p_shape_pt_lon <= 180)
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence') AS notice
-  FROM w WHERE r_shape_pt_sequence IS NULL AND p_shape_pt_sequence IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_pt_sequence, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_pt_sequence, chr(10)) OR contains(r_shape_pt_sequence, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_pt_sequence) <> r_shape_pt_sequence
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', CASE WHEN plain THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS notice
-  FROM w WHERE r_shape_pt_sequence IS NOT NULL AND p_shape_pt_sequence IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_shape_pt_sequence::INTEGER)) AS notice
-  FROM w WHERE p_shape_pt_sequence < 0
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND contains(r_shape_dist_traveled, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled
-  UNION ALL
-  SELECT csv_row_number, 'invalid_float' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS notice
-  FROM w WHERE r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'number_out_of_range' AS code,
-    json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_shape_dist_traveled)) AS notice
-  FROM w WHERE gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_shape_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id')} END,
+    CASE WHEN NOT plain AND contains(r_shape_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_id, chr(10)) OR contains(r_shape_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_id) <> r_shape_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', r_shape_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_id', 'fieldValue', CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END)} END,
+    CASE WHEN r_shape_pt_lat IS NULL AND p_shape_pt_lat IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat')} END,
+    CASE WHEN NOT plain AND contains(r_shape_pt_lat, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_pt_lat, chr(10)) OR contains(r_shape_pt_lat, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_pt_lat) <> r_shape_pt_lat THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', r_shape_pt_lat)} END,
+    CASE WHEN r_shape_pt_lat IS NOT NULL AND p_shape_pt_lat IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldValue', CASE WHEN plain THEN r_shape_pt_lat ELSE gtfs_vc_trim(r_shape_pt_lat) END)} END,
+    CASE WHEN isnan(p_shape_pt_lat) OR NOT (-90 <= p_shape_pt_lat AND p_shape_pt_lat <= 90) THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lat', 'fieldType', 'latitude within [-90, 90]', 'fieldValue', to_json(p_shape_pt_lat))} END,
+    CASE WHEN r_shape_pt_lon IS NULL AND p_shape_pt_lon IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon')} END,
+    CASE WHEN NOT plain AND contains(r_shape_pt_lon, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_pt_lon, chr(10)) OR contains(r_shape_pt_lon, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_pt_lon) <> r_shape_pt_lon THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', r_shape_pt_lon)} END,
+    CASE WHEN r_shape_pt_lon IS NOT NULL AND p_shape_pt_lon IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldValue', CASE WHEN plain THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END)} END,
+    CASE WHEN isnan(p_shape_pt_lon) OR NOT (-180 <= p_shape_pt_lon AND p_shape_pt_lon <= 180) THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_lon', 'fieldType', 'longitude within [-180, 180]', 'fieldValue', to_json(p_shape_pt_lon))} END,
+    CASE WHEN r_shape_pt_sequence IS NULL AND p_shape_pt_sequence IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence')} END,
+    CASE WHEN NOT plain AND contains(r_shape_pt_sequence, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_pt_sequence, chr(10)) OR contains(r_shape_pt_sequence, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_pt_sequence) <> r_shape_pt_sequence THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', r_shape_pt_sequence)} END,
+    CASE WHEN r_shape_pt_sequence IS NOT NULL AND p_shape_pt_sequence IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldValue', CASE WHEN plain THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END)} END,
+    CASE WHEN p_shape_pt_sequence < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_pt_sequence', 'fieldType', 'non-negative integer', 'fieldValue', to_json(p_shape_pt_sequence::INTEGER))} END,
+    CASE WHEN NOT plain AND contains(r_shape_dist_traveled, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN NOT plain AND (contains(r_shape_dist_traveled, chr(10)) OR contains(r_shape_dist_traveled, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_shape_dist_traveled) <> r_shape_dist_traveled THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', r_shape_dist_traveled)} END,
+    CASE WHEN r_shape_dist_traveled IS NOT NULL AND p_shape_dist_traveled IS NULL THEN {'code': 'invalid_float', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldValue', CASE WHEN plain THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END)} END,
+    CASE WHEN gtfs_vc_cmp0('float', NULL::INTEGER, p_shape_dist_traveled) < 0 THEN {'code': 'number_out_of_range', 'notice': json_object('filename', 'shapes.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'shape_dist_traveled', 'fieldType', 'non-negative float', 'fieldValue', to_json(p_shape_dist_traveled))} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of shapes.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_shapes() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_shape_id ELSE gtfs_vc_trim(r_shape_id) END)::VARCHAR AS shape_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_shape_id) ELSE r_shape_id END)::VARCHAR AS shape_id,
   p_shape_pt_lat AS shape_pt_lat,
   p_shape_pt_lon AS shape_pt_lon,
   p_shape_pt_sequence AS shape_pt_sequence,
   p_shape_dist_traveled AS shape_dist_traveled
 FROM gtfs_vc_wide_shapes w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of calendar.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -4070,305 +2818,110 @@ FROM (
       nullif(d.fields[p.pos[10]], '') AS r_end_date
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of calendar.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_calendar() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_calendar
   WHERE row_length IS NULL AND (
     (r_service_id IS NULL)
-    OR (NOT plain AND contains(r_service_id, chr(65533)))
-    OR (NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]'))
     OR (r_monday IS NULL AND p_monday IS NULL)
-    OR (NOT plain AND contains(r_monday, chr(65533)))
-    OR (NOT plain AND (contains(r_monday, chr(10)) OR contains(r_monday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_monday) <> r_monday)
     OR (r_monday IS NOT NULL AND p_monday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_monday) = 'UNRECOGNIZED')
+    OR (p_monday NOT IN (0, 1))
     OR (r_tuesday IS NULL AND p_tuesday IS NULL)
-    OR (NOT plain AND contains(r_tuesday, chr(65533)))
-    OR (NOT plain AND (contains(r_tuesday, chr(10)) OR contains(r_tuesday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_tuesday) <> r_tuesday)
     OR (r_tuesday IS NOT NULL AND p_tuesday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_tuesday) = 'UNRECOGNIZED')
+    OR (p_tuesday NOT IN (0, 1))
     OR (r_wednesday IS NULL AND p_wednesday IS NULL)
-    OR (NOT plain AND contains(r_wednesday, chr(65533)))
-    OR (NOT plain AND (contains(r_wednesday, chr(10)) OR contains(r_wednesday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_wednesday) <> r_wednesday)
     OR (r_wednesday IS NOT NULL AND p_wednesday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_wednesday) = 'UNRECOGNIZED')
+    OR (p_wednesday NOT IN (0, 1))
     OR (r_thursday IS NULL AND p_thursday IS NULL)
-    OR (NOT plain AND contains(r_thursday, chr(65533)))
-    OR (NOT plain AND (contains(r_thursday, chr(10)) OR contains(r_thursday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_thursday) <> r_thursday)
     OR (r_thursday IS NOT NULL AND p_thursday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_thursday) = 'UNRECOGNIZED')
+    OR (p_thursday NOT IN (0, 1))
     OR (r_friday IS NULL AND p_friday IS NULL)
-    OR (NOT plain AND contains(r_friday, chr(65533)))
-    OR (NOT plain AND (contains(r_friday, chr(10)) OR contains(r_friday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_friday) <> r_friday)
     OR (r_friday IS NOT NULL AND p_friday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_friday) = 'UNRECOGNIZED')
+    OR (p_friday NOT IN (0, 1))
     OR (r_saturday IS NULL AND p_saturday IS NULL)
-    OR (NOT plain AND contains(r_saturday, chr(65533)))
-    OR (NOT plain AND (contains(r_saturday, chr(10)) OR contains(r_saturday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_saturday) <> r_saturday)
     OR (r_saturday IS NOT NULL AND p_saturday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_saturday) = 'UNRECOGNIZED')
+    OR (p_saturday NOT IN (0, 1))
     OR (r_sunday IS NULL AND p_sunday IS NULL)
-    OR (NOT plain AND contains(r_sunday, chr(65533)))
-    OR (NOT plain AND (contains(r_sunday, chr(10)) OR contains(r_sunday, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_sunday) <> r_sunday)
     OR (r_sunday IS NOT NULL AND p_sunday IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarService', p_sunday) = 'UNRECOGNIZED')
+    OR (p_sunday NOT IN (0, 1))
     OR (r_start_date IS NULL AND p_start_date IS NULL)
-    OR (NOT plain AND contains(r_start_date, chr(65533)))
-    OR (NOT plain AND (contains(r_start_date, chr(10)) OR contains(r_start_date, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_start_date) <> r_start_date)
     OR (r_start_date IS NOT NULL AND p_start_date IS NULL)
     OR (r_end_date IS NULL AND p_end_date IS NULL)
-    OR (NOT plain AND contains(r_end_date, chr(65533)))
-    OR (NOT plain AND (contains(r_end_date, chr(10)) OR contains(r_end_date, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_end_date) <> r_end_date)
-    OR (r_end_date IS NOT NULL AND p_end_date IS NULL))
+    OR (r_end_date IS NOT NULL AND p_end_date IS NULL)
+    OR (NOT plain AND (r_monday < '!' OR right(r_monday, 1) < '!' OR r_tuesday < '!' OR right(r_tuesday, 1) < '!' OR r_wednesday < '!' OR right(r_wednesday, 1) < '!' OR r_thursday < '!' OR right(r_thursday, 1) < '!' OR r_friday < '!' OR right(r_friday, 1) < '!' OR r_saturday < '!' OR right(r_saturday, 1) < '!' OR r_sunday < '!' OR right(r_sunday, 1) < '!' OR r_start_date < '!' OR right(r_start_date, 1) < '!' OR r_end_date < '!' OR right(r_end_date, 1) < '!' OR regexp_matches(r_service_id, '[^\x20-\x7E]|^ | $'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id') AS notice
-  FROM w WHERE r_service_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_service_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday') AS notice
-  FROM w WHERE r_monday IS NULL AND p_monday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday) AS notice
-  FROM w WHERE NOT plain AND contains(r_monday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_monday, chr(10)) OR contains(r_monday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_monday) <> r_monday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', CASE WHEN plain THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS notice
-  FROM w WHERE r_monday IS NOT NULL AND p_monday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', p_monday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_monday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday') AS notice
-  FROM w WHERE r_tuesday IS NULL AND p_tuesday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday) AS notice
-  FROM w WHERE NOT plain AND contains(r_tuesday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_tuesday, chr(10)) OR contains(r_tuesday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_tuesday) <> r_tuesday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', CASE WHEN plain THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS notice
-  FROM w WHERE r_tuesday IS NOT NULL AND p_tuesday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', p_tuesday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_tuesday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday') AS notice
-  FROM w WHERE r_wednesday IS NULL AND p_wednesday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday) AS notice
-  FROM w WHERE NOT plain AND contains(r_wednesday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_wednesday, chr(10)) OR contains(r_wednesday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_wednesday) <> r_wednesday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', CASE WHEN plain THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS notice
-  FROM w WHERE r_wednesday IS NOT NULL AND p_wednesday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', p_wednesday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_wednesday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday') AS notice
-  FROM w WHERE r_thursday IS NULL AND p_thursday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday) AS notice
-  FROM w WHERE NOT plain AND contains(r_thursday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_thursday, chr(10)) OR contains(r_thursday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_thursday) <> r_thursday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', CASE WHEN plain THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS notice
-  FROM w WHERE r_thursday IS NOT NULL AND p_thursday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', p_thursday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_thursday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday') AS notice
-  FROM w WHERE r_friday IS NULL AND p_friday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday) AS notice
-  FROM w WHERE NOT plain AND contains(r_friday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_friday, chr(10)) OR contains(r_friday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_friday) <> r_friday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', CASE WHEN plain THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS notice
-  FROM w WHERE r_friday IS NOT NULL AND p_friday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', p_friday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_friday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday') AS notice
-  FROM w WHERE r_saturday IS NULL AND p_saturday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday) AS notice
-  FROM w WHERE NOT plain AND contains(r_saturday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_saturday, chr(10)) OR contains(r_saturday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_saturday) <> r_saturday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', CASE WHEN plain THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS notice
-  FROM w WHERE r_saturday IS NOT NULL AND p_saturday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', p_saturday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_saturday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday') AS notice
-  FROM w WHERE r_sunday IS NULL AND p_sunday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday) AS notice
-  FROM w WHERE NOT plain AND contains(r_sunday, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday) AS notice
-  FROM w WHERE NOT plain AND (contains(r_sunday, chr(10)) OR contains(r_sunday, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_sunday) <> r_sunday
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', CASE WHEN plain THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS notice
-  FROM w WHERE r_sunday IS NOT NULL AND p_sunday IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', p_sunday::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarService', p_sunday) = 'UNRECOGNIZED'
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date') AS notice
-  FROM w WHERE r_start_date IS NULL AND p_start_date IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date) AS notice
-  FROM w WHERE NOT plain AND contains(r_start_date, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date) AS notice
-  FROM w WHERE NOT plain AND (contains(r_start_date, chr(10)) OR contains(r_start_date, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_start_date) <> r_start_date
-  UNION ALL
-  SELECT csv_row_number, 'invalid_date' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', CASE WHEN plain THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS notice
-  FROM w WHERE r_start_date IS NOT NULL AND p_start_date IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date') AS notice
-  FROM w WHERE r_end_date IS NULL AND p_end_date IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date) AS notice
-  FROM w WHERE NOT plain AND contains(r_end_date, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date) AS notice
-  FROM w WHERE NOT plain AND (contains(r_end_date, chr(10)) OR contains(r_end_date, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_end_date) <> r_end_date
-  UNION ALL
-  SELECT csv_row_number, 'invalid_date' AS code,
-    json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', CASE WHEN plain THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END) AS notice
-  FROM w WHERE r_end_date IS NOT NULL AND p_end_date IS NULL
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_service_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id')} END,
+    CASE WHEN NOT plain AND contains(r_service_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)} END,
+    CASE WHEN r_monday IS NULL AND p_monday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday')} END,
+    CASE WHEN NOT plain AND contains(r_monday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday)} END,
+    CASE WHEN NOT plain AND (contains(r_monday, chr(10)) OR contains(r_monday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_monday) <> r_monday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', r_monday)} END,
+    CASE WHEN r_monday IS NOT NULL AND p_monday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', CASE WHEN plain THEN r_monday ELSE gtfs_vc_trim(r_monday) END)} END,
+    CASE WHEN p_monday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'monday', 'fieldValue', p_monday::INTEGER)} END,
+    CASE WHEN r_tuesday IS NULL AND p_tuesday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday')} END,
+    CASE WHEN NOT plain AND contains(r_tuesday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday)} END,
+    CASE WHEN NOT plain AND (contains(r_tuesday, chr(10)) OR contains(r_tuesday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_tuesday) <> r_tuesday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', r_tuesday)} END,
+    CASE WHEN r_tuesday IS NOT NULL AND p_tuesday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', CASE WHEN plain THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END)} END,
+    CASE WHEN p_tuesday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'tuesday', 'fieldValue', p_tuesday::INTEGER)} END,
+    CASE WHEN r_wednesday IS NULL AND p_wednesday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday')} END,
+    CASE WHEN NOT plain AND contains(r_wednesday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday)} END,
+    CASE WHEN NOT plain AND (contains(r_wednesday, chr(10)) OR contains(r_wednesday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_wednesday) <> r_wednesday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', r_wednesday)} END,
+    CASE WHEN r_wednesday IS NOT NULL AND p_wednesday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', CASE WHEN plain THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END)} END,
+    CASE WHEN p_wednesday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'wednesday', 'fieldValue', p_wednesday::INTEGER)} END,
+    CASE WHEN r_thursday IS NULL AND p_thursday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday')} END,
+    CASE WHEN NOT plain AND contains(r_thursday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday)} END,
+    CASE WHEN NOT plain AND (contains(r_thursday, chr(10)) OR contains(r_thursday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_thursday) <> r_thursday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', r_thursday)} END,
+    CASE WHEN r_thursday IS NOT NULL AND p_thursday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', CASE WHEN plain THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END)} END,
+    CASE WHEN p_thursday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'thursday', 'fieldValue', p_thursday::INTEGER)} END,
+    CASE WHEN r_friday IS NULL AND p_friday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday')} END,
+    CASE WHEN NOT plain AND contains(r_friday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday)} END,
+    CASE WHEN NOT plain AND (contains(r_friday, chr(10)) OR contains(r_friday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_friday) <> r_friday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', r_friday)} END,
+    CASE WHEN r_friday IS NOT NULL AND p_friday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', CASE WHEN plain THEN r_friday ELSE gtfs_vc_trim(r_friday) END)} END,
+    CASE WHEN p_friday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'friday', 'fieldValue', p_friday::INTEGER)} END,
+    CASE WHEN r_saturday IS NULL AND p_saturday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday')} END,
+    CASE WHEN NOT plain AND contains(r_saturday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday)} END,
+    CASE WHEN NOT plain AND (contains(r_saturday, chr(10)) OR contains(r_saturday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_saturday) <> r_saturday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', r_saturday)} END,
+    CASE WHEN r_saturday IS NOT NULL AND p_saturday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', CASE WHEN plain THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END)} END,
+    CASE WHEN p_saturday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'saturday', 'fieldValue', p_saturday::INTEGER)} END,
+    CASE WHEN r_sunday IS NULL AND p_sunday IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday')} END,
+    CASE WHEN NOT plain AND contains(r_sunday, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday)} END,
+    CASE WHEN NOT plain AND (contains(r_sunday, chr(10)) OR contains(r_sunday, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_sunday) <> r_sunday THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', r_sunday)} END,
+    CASE WHEN r_sunday IS NOT NULL AND p_sunday IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', CASE WHEN plain THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END)} END,
+    CASE WHEN p_sunday NOT IN (0, 1) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'sunday', 'fieldValue', p_sunday::INTEGER)} END,
+    CASE WHEN r_start_date IS NULL AND p_start_date IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date')} END,
+    CASE WHEN NOT plain AND contains(r_start_date, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date)} END,
+    CASE WHEN NOT plain AND (contains(r_start_date, chr(10)) OR contains(r_start_date, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_start_date) <> r_start_date THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', r_start_date)} END,
+    CASE WHEN r_start_date IS NOT NULL AND p_start_date IS NULL THEN {'code': 'invalid_date', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'start_date', 'fieldValue', CASE WHEN plain THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END)} END,
+    CASE WHEN r_end_date IS NULL AND p_end_date IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date')} END,
+    CASE WHEN NOT plain AND contains(r_end_date, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date)} END,
+    CASE WHEN NOT plain AND (contains(r_end_date, chr(10)) OR contains(r_end_date, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_end_date) <> r_end_date THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', r_end_date)} END,
+    CASE WHEN r_end_date IS NOT NULL AND p_end_date IS NULL THEN {'code': 'invalid_date', 'notice': json_object('filename', 'calendar.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'end_date', 'fieldValue', CASE WHEN plain THEN r_end_date ELSE gtfs_vc_trim(r_end_date) END)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of calendar.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_calendar() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)::VARCHAR AS service_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_service_id) ELSE r_service_id END)::VARCHAR AS service_id,
   p_monday AS monday,
   p_tuesday AS tuesday,
   p_wednesday AS wednesday,
@@ -4379,8 +2932,9 @@ SELECT w.csv_row_number,
   p_start_date AS start_date,
   p_end_date AS end_date
 FROM gtfs_vc_wide_calendar w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- Data rows of calendar_dates.txt: row_length (NULL when the row has the header's length, 0 for an empty row, else
 -- its length), the raw value of each schema column (the header's column of that name, NULL without one) and
 -- the value Java parses from the trimmed one. A typed column keeps its raw value only when the row is not
@@ -4414,103 +2968,53 @@ FROM (
       nullif(d.fields[p.pos[3]], '') AS r_exception_type
     FROM gtfs_vc_wide_rows() d, gtfs_vc_state s, gtfs_vc_pos p));
 -- RowParser / DefaultFieldValidator notices of the values of calendar_dates.txt, in rows of the header's length
--- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows with any notice; each
--- check then reads only those.
+-- (fieldValue: raw for the character checks, trimmed after). One scan keeps the rows that can have a notice,
+-- with cheap tests (the character checks: two regexps per row that is not plain); one projection then makes
+-- their notices, each check spelled once (planning a large statement is slow, even for a small file).
 CREATE OR REPLACE MACRO gtfs_vc_cell_notices_calendar_dates() AS TABLE
 WITH w AS MATERIALIZED (
   SELECT * FROM gtfs_vc_wide_calendar_dates
   WHERE row_length IS NULL AND (
     (r_service_id IS NULL)
-    OR (NOT plain AND contains(r_service_id, chr(65533)))
-    OR (NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id)
-    OR (NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]'))
     OR (r_date IS NULL AND p_date IS NULL)
-    OR (NOT plain AND contains(r_date, chr(65533)))
-    OR (NOT plain AND (contains(r_date, chr(10)) OR contains(r_date, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_date) <> r_date)
     OR (r_date IS NOT NULL AND p_date IS NULL)
     OR (r_exception_type IS NULL AND p_exception_type IS NULL)
-    OR (NOT plain AND contains(r_exception_type, chr(65533)))
-    OR (NOT plain AND (contains(r_exception_type, chr(10)) OR contains(r_exception_type, chr(13))))
-    OR (NOT plain AND gtfs_vc_trim(r_exception_type) <> r_exception_type)
     OR (r_exception_type IS NOT NULL AND p_exception_type IS NULL)
-    OR (gtfs_validation_enum_name('GtfsCalendarDateExceptionType', p_exception_type) = 'UNRECOGNIZED'))
+    OR (p_exception_type NOT IN (1, 2))
+    OR (NOT plain AND (r_date < '!' OR right(r_date, 1) < '!' OR r_exception_type < '!' OR right(r_exception_type, 1) < '!' OR regexp_matches(r_service_id, '[^\x20-\x7E]|^ | $'))))
 ),
 n AS (
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id') AS notice
-  FROM w WHERE r_service_id IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND contains(r_service_id, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id
-  UNION ALL
-  SELECT csv_row_number, 'non_ascii_or_non_printable_char' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END) AS notice
-  FROM w WHERE NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]')
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date') AS notice
-  FROM w WHERE r_date IS NULL AND p_date IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date) AS notice
-  FROM w WHERE NOT plain AND contains(r_date, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date) AS notice
-  FROM w WHERE NOT plain AND (contains(r_date, chr(10)) OR contains(r_date, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_date) <> r_date
-  UNION ALL
-  SELECT csv_row_number, 'invalid_date' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', CASE WHEN plain THEN r_date ELSE gtfs_vc_trim(r_date) END) AS notice
-  FROM w WHERE r_date IS NOT NULL AND p_date IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'missing_required_field' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type') AS notice
-  FROM w WHERE r_exception_type IS NULL AND p_exception_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'invalid_character' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type) AS notice
-  FROM w WHERE NOT plain AND contains(r_exception_type, chr(65533))
-  UNION ALL
-  SELECT csv_row_number, 'new_line_in_value' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type) AS notice
-  FROM w WHERE NOT plain AND (contains(r_exception_type, chr(10)) OR contains(r_exception_type, chr(13)))
-  UNION ALL
-  SELECT csv_row_number, 'leading_or_trailing_whitespaces' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type) AS notice
-  FROM w WHERE NOT plain AND gtfs_vc_trim(r_exception_type) <> r_exception_type
-  UNION ALL
-  SELECT csv_row_number, 'invalid_integer' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', CASE WHEN plain THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS notice
-  FROM w WHERE r_exception_type IS NOT NULL AND p_exception_type IS NULL
-  UNION ALL
-  SELECT csv_row_number, 'unexpected_enum_value' AS code,
-    json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', p_exception_type::INTEGER) AS notice
-  FROM w WHERE gtfs_validation_enum_name('GtfsCalendarDateExceptionType', p_exception_type) = 'UNRECOGNIZED'
+  SELECT csv_row_number, unnest([
+    CASE WHEN r_service_id IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id')} END,
+    CASE WHEN NOT plain AND contains(r_service_id, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND (contains(r_service_id, chr(10)) OR contains(r_service_id, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_service_id) <> r_service_id THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', r_service_id)} END,
+    CASE WHEN NOT plain AND regexp_matches(CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END, '[^\x20-\x7E]') THEN {'code': 'non_ascii_or_non_printable_char', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'service_id', 'fieldValue', CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)} END,
+    CASE WHEN r_date IS NULL AND p_date IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date')} END,
+    CASE WHEN NOT plain AND contains(r_date, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date)} END,
+    CASE WHEN NOT plain AND (contains(r_date, chr(10)) OR contains(r_date, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_date) <> r_date THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', r_date)} END,
+    CASE WHEN r_date IS NOT NULL AND p_date IS NULL THEN {'code': 'invalid_date', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'date', 'fieldValue', CASE WHEN plain THEN r_date ELSE gtfs_vc_trim(r_date) END)} END,
+    CASE WHEN r_exception_type IS NULL AND p_exception_type IS NULL THEN {'code': 'missing_required_field', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type')} END,
+    CASE WHEN NOT plain AND contains(r_exception_type, chr(65533)) THEN {'code': 'invalid_character', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type)} END,
+    CASE WHEN NOT plain AND (contains(r_exception_type, chr(10)) OR contains(r_exception_type, chr(13))) THEN {'code': 'new_line_in_value', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type)} END,
+    CASE WHEN NOT plain AND gtfs_vc_trim(r_exception_type) <> r_exception_type THEN {'code': 'leading_or_trailing_whitespaces', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', r_exception_type)} END,
+    CASE WHEN r_exception_type IS NOT NULL AND p_exception_type IS NULL THEN {'code': 'invalid_integer', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', CASE WHEN plain THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END)} END,
+    CASE WHEN p_exception_type NOT IN (1, 2) THEN {'code': 'unexpected_enum_value', 'notice': json_object('filename', 'calendar_dates.txt', 'csvRowNumber', csv_row_number, 'fieldName', 'exception_type', 'fieldValue', p_exception_type::INTEGER)} END]) AS x
+  FROM w
 )
-SELECT n.csv_row_number, n.code, gtfs_validation_notice(n.notice) AS notice, r.severity = 'ERROR' AS err
-FROM n JOIN gtfs_validation_rules() r USING (code);
+SELECT n.csv_row_number, n.x.code, gtfs_validation_notice(n.x.notice) AS notice, r.severity = 'ERROR' AS err
+FROM n JOIN gtfs_validation_rules() r ON r.code = n.x.code;
 -- Entities of calendar_dates.txt: rows of the header's length without an ERROR notice of their own (CsvFileLoader).
+-- A value needs trimming only in a row with a leading_or_trailing_whitespaces notice (its test is
+-- gtfs_vc_trim(raw) <> raw in a row that is not plain), so only those rows are trimmed.
 CREATE OR REPLACE MACRO gtfs_vc_entities_calendar_dates() AS TABLE
 SELECT w.csv_row_number,
-  (CASE WHEN plain THEN r_service_id ELSE gtfs_vc_trim(r_service_id) END)::VARCHAR AS service_id,
+  (CASE WHEN n.ws THEN gtfs_vc_trim(r_service_id) ELSE r_service_id END)::VARCHAR AS service_id,
   p_date AS date,
   p_exception_type AS exception_type
 FROM gtfs_vc_wide_calendar_dates w
-WHERE w.row_length IS NULL
-  AND NOT EXISTS (SELECT 1 FROM gtfs_vc_notices n WHERE n.err AND n.csv_row_number = w.csv_row_number);
+LEFT JOIN (SELECT csv_row_number, bool_or(err) AS err, bool_or(code = 'leading_or_trailing_whitespaces') AS ws
+           FROM gtfs_vc_notices GROUP BY csv_row_number) n ON n.csv_row_number = w.csv_row_number
+WHERE w.row_length IS NULL AND n.err IS NOT TRUE;
 -- LOADER-GENERATED-END
