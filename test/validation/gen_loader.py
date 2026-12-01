@@ -58,6 +58,8 @@ INVALID = {
 # gtfs_vc_wide_build_<table>() parses the trimmed value with these: the same results as PARSE's, cheaper.
 PARSE_TRIMMED = {
     **PARSE,
+    "integer": "gtfs_vc_wide_int",
+    "enum": "gtfs_vc_wide_int",
     "time": "gtfs_vc_wide_time",
     "float": "gtfs_vc_wide_double",
     "latitude": "gtfs_vc_wide_double",
@@ -118,16 +120,24 @@ def wide_table(table, cols):
 
 
 def wide_parsers():
-    """Parsers of a trimmed value for gtfs_vc_wide_build_<table>(): same results as gtfs_vc_time / gtfs_vc_double."""
+    """Parsers of a trimmed value for gtfs_vc_wide_build_<table>(): same results as gtfs_vc_int, _time, _double."""
     return (
+        "-- gtfs_vc_int, cheaper for the common values: one ASCII digit, or 2 to 9 of them (both match its pattern, and\n"
+        "-- the cast of 9 digits cannot overflow); a single other byte matches no part of the pattern.\n"
+        "CREATE OR REPLACE MACRO gtfs_vc_wide_int(s) AS (\n"
+        "  CASE WHEN strlen(s) = 1 THEN CASE WHEN s BETWEEN '0' AND '9' THEN ascii(s) - 48 END\n"
+        "       WHEN strlen(s) <= 9 AND NOT (s GLOB '*[!0-9]*') THEN TRY_CAST(s AS INTEGER) ELSE gtfs_vc_int(s) END\n"
+        ");\n"
         "-- gtfs_vc_time of a trimmed value: the INTERVAL cast of an H:MM:SS text that matches the pattern gives the same\n"
         "-- seconds as adding up its parts (checked for every matching text, on DuckDB v2.0 and v1.4), in less time.\n"
         "CREATE OR REPLACE MACRO gtfs_vc_wide_time(s) AS (\n"
         "  CASE WHEN regexp_full_match(s, '[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]') THEN epoch(TRY_CAST(s AS INTERVAL))::INTEGER END\n"
         ");\n"
-        "-- gtfs_vc_double of a trimmed value (trimming it again changes nothing).\n"
+        "-- gtfs_vc_double of a trimmed value (trimming it again changes nothing). A number without NaN, Infinity or a\n"
+        "-- suffix (the common case) matches the first pattern and is cast as it is: one regex instead of two.\n"
         "CREATE OR REPLACE MACRO gtfs_vc_wide_double(s) AS (\n"
-        "  CASE WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')\n"
+        "  CASE WHEN regexp_full_match(s, '[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?') THEN TRY_CAST(s AS DOUBLE)\n"
+        "       WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')\n"
         "       THEN TRY_CAST(CASE WHEN regexp_matches(s, '[fFdD]$') THEN regexp_replace(s, '[fFdD]$', '') ELSE s END AS DOUBLE)\n"
         "  END\n"
         ");"
@@ -153,9 +163,10 @@ def wide_rows():
         "  FROM gtfs_vc_lines, gtfs_vc_state s\n"
         "  WHERE NOT (SELECT records FROM gtfs_vc_text) AND s.header_ok\n"
         "    AND line_no > (SELECT header_rec FROM gtfs_vc_text) AND (s.fail_rec IS NULL OR line_no < s.fail_rec)\n"
-        "    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here\n"
+        "    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here. A first char above ' '\n"
+        "    -- (ascii gives its code point) is not whitespace: no regex for it.\n"
         "    AND line <> '' AND NOT starts_with(line, '#')\n"
-        "    AND (regexp_matches(line, '[^\\x00-\\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))\n"
+        "    AND (ascii(line) > 32 OR regexp_matches(line, '[^\\x00-\\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))\n"
         "),\n"
         "c AS (\n"
         "  SELECT line_no, line, q, CASE WHEN q THEN string_split(line, '\"') END AS qp,\n"

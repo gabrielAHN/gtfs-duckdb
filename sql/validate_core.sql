@@ -574,25 +574,47 @@ CREATE OR REPLACE MACRO gtfs_vc_token_value(body, lb, is_comment) AS (
 -- then parses the whole text instead. plain: the line has only chars from '!' to '~' (and CRs at its end), so no
 -- value needs trimming or can have a character notice. Usually never stored: gtfs_vc_all_records() reads it from
 -- the lines (see gtfs_vc_text.records).
+-- A quoted line (not a comment) whose values are each either quoted, "..." without a quote inside, or unquoted
+-- without a quote and without a char <= ' ' at an end (sq) is not tokenized: its tokens are all closed, so it is
+-- never open, and each value is the text between its quotes or the unquoted text (gtfs_vc_token_value gives the
+-- same), so it is split at its quotes as in gtfs_vc_wide_rows(). The open check of validate_load.sql (kind = 'open')
+-- is pushed down to one filter on the scan, which tokenizes only the quoted lines that do not match.
 CREATE OR REPLACE MACRO gtfs_vc_line_records() AS TABLE
 WITH l AS (
   SELECT line_no, line, NOT regexp_matches(line, '[^\x21-\x7E\r]|\r[^\r]') AS plain,
-    CASE WHEN contains(line, '"') THEN regexp_extract_all(chr(10) || line, gtfs_vc_token_re()) END AS tk
+    CASE WHEN NOT contains(line, '"') THEN NULL WHEN starts_with(line, '#') THEN false
+         ELSE regexp_full_match(line, '(?:"[^"]*"|(?:[^,"\x00-\x20](?:[^,"]*[^,"\x00-\x20])?)?)(?:,(?:"[^"]*"|(?:[^,"\x00-\x20](?:[^,"]*[^,"\x00-\x20])?)?))*') END AS sq
   FROM gtfs_vc_lines
 ),
-r AS (
-  SELECT line_no, line, plain,
+t AS (
+  SELECT line_no, line, plain, sq,
+    -- WHENs rather than OR: in a projection both sides of an OR are computed for every row, a later WHEN only for
+    -- the rows still undecided. A line with a quote (sq not NULL) is never whitespace only; ascii gives the first
+    -- char's code point: above ' ', the line is not whitespace only either.
     CASE WHEN line = '' THEN 'empty' WHEN starts_with(line, '#') THEN 'comment'
-         WHEN NOT regexp_matches(line, '[^\x00-\x20]') THEN 'ws'
-         WHEN regexp_full_match(gtfs_vc_ltrim(tk[-1][2:]), '"(?:[^"]|"")*') THEN 'open'
+         WHEN sq IS NULL
+         THEN CASE WHEN ascii(line) > 32 THEN 'row' WHEN regexp_matches(line, '[^\x00-\x20]') THEN 'row' ELSE 'ws' END
+         WHEN sq THEN 'row'
+         WHEN regexp_full_match(gtfs_vc_ltrim(regexp_extract_all(chr(10) || line, gtfs_vc_token_re())[-1][2:]),
+                                '"(?:[^"]|"")*') THEN 'open'
          ELSE 'row' END AS kind,
+    CASE WHEN NOT sq THEN regexp_extract_all(chr(10) || line, gtfs_vc_token_re()) END AS tk,
+    CASE WHEN sq THEN string_split(line, '"') END AS qp
+  FROM l
+),
+r AS (
+  SELECT line_no, line, plain, kind,
     CASE WHEN tk IS NOT NULL
          THEN list_transform(
                 list_transform(tk, lambda t: {'b': t[2:], 'lb': gtfs_vc_ltrim(t[2:]), 'c': starts_with(t, chr(10) || '#')}),
                 lambda x: gtfs_vc_token_value(x.b, x.lb, x.c))
+         WHEN sq
+         THEN list_transform(flatten(list_transform(qp, lambda p, i: CASE WHEN i % 2 = 0 THEN [p]
+                ELSE list_slice(string_split(p, ','), CASE WHEN i = 1 THEN 1 ELSE 2 END,
+                                CASE WHEN i = len(qp) THEN -1 ELSE -2 END) END)), lambda f: nullif(f, ''))
          WHEN plain THEN list_transform(string_split(rtrim(line, chr(13)), ','), lambda f: nullif(f, ''))
          ELSE list_transform(string_split(line, ','), lambda f: nullif(gtfs_vc_trim(f), '')) END AS fields
-  FROM l
+  FROM t
 )
 SELECT line_no AS rec_no, line_no AS csv_row_number, kind, fields,
   -- only a line longer than 4096 bytes can hold a value longer than 4096 chars (gtfs_vc_failure)
@@ -1558,14 +1580,22 @@ CREATE OR REPLACE MACRO gtfs_vc_status() AS (
 );
 
 -- LOADER-GENERATED-BEGIN (test/validation/gen_loader.py; do not edit)
+-- gtfs_vc_int, cheaper for the common values: one ASCII digit, or 2 to 9 of them (both match its pattern, and
+-- the cast of 9 digits cannot overflow); a single other byte matches no part of the pattern.
+CREATE OR REPLACE MACRO gtfs_vc_wide_int(s) AS (
+  CASE WHEN strlen(s) = 1 THEN CASE WHEN s BETWEEN '0' AND '9' THEN ascii(s) - 48 END
+       WHEN strlen(s) <= 9 AND NOT (s GLOB '*[!0-9]*') THEN TRY_CAST(s AS INTEGER) ELSE gtfs_vc_int(s) END
+);
 -- gtfs_vc_time of a trimmed value: the INTERVAL cast of an H:MM:SS text that matches the pattern gives the same
 -- seconds as adding up its parts (checked for every matching text, on DuckDB v2.0 and v1.4), in less time.
 CREATE OR REPLACE MACRO gtfs_vc_wide_time(s) AS (
   CASE WHEN regexp_full_match(s, '[0-9]{1,3}:[0-5][0-9]:[0-5][0-9]') THEN epoch(TRY_CAST(s AS INTERVAL))::INTEGER END
 );
--- gtfs_vc_double of a trimmed value (trimming it again changes nothing).
+-- gtfs_vc_double of a trimmed value (trimming it again changes nothing). A number without NaN, Infinity or a
+-- suffix (the common case) matches the first pattern and is cast as it is: one regex instead of two.
 CREATE OR REPLACE MACRO gtfs_vc_wide_double(s) AS (
-  CASE WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')
+  CASE WHEN regexp_full_match(s, '[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?') THEN TRY_CAST(s AS DOUBLE)
+       WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')
        THEN TRY_CAST(CASE WHEN regexp_matches(s, '[fFdD]$') THEN regexp_replace(s, '[fFdD]$', '') ELSE s END AS DOUBLE)
   END
 );
@@ -1585,9 +1615,10 @@ WITH l AS (
   FROM gtfs_vc_lines, gtfs_vc_state s
   WHERE NOT (SELECT records FROM gtfs_vc_text) AND s.header_ok
     AND line_no > (SELECT header_rec FROM gtfs_vc_text) AND (s.fail_rec IS NULL OR line_no < s.fail_rec)
-    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here
+    -- kind 'row', or 'ws' on the last record (gtfs_vc_data_rows); never 'open' here. A first char above ' '
+    -- (ascii gives its code point) is not whitespace: no regex for it.
     AND line <> '' AND NOT starts_with(line, '#')
-    AND (regexp_matches(line, '[^\x00-\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))
+    AND (ascii(line) > 32 OR regexp_matches(line, '[^\x00-\x20]') OR line_no = (SELECT last_rec FROM gtfs_vc_text))
 ),
 c AS (
   SELECT line_no, line, q, CASE WHEN q THEN string_split(line, '"') END AS qp,
@@ -1668,15 +1699,15 @@ FROM (
     r_zone_id,
     r_stop_url,
     r_location_type,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_location_type ELSE gtfs_vc_trim(r_location_type) END) AS p_location_type,
     r_parent_station,
     r_stop_timezone,
     r_wheelchair_boarding,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_wheelchair_boarding ELSE gtfs_vc_trim(r_wheelchair_boarding) END) AS p_wheelchair_boarding,
     r_level_id,
     r_platform_code,
     r_stop_access,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_stop_access ELSE gtfs_vc_trim(r_stop_access) END) AS p_stop_access
   FROM (
     SELECT d.csv_row_number,
       d.plain,
@@ -2093,15 +2124,15 @@ FROM (
     r_from_stop_id,
     r_to_stop_id,
     r_pathway_mode,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_pathway_mode ELSE gtfs_vc_trim(r_pathway_mode) END) AS p_pathway_mode,
     r_is_bidirectional,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_is_bidirectional ELSE gtfs_vc_trim(r_is_bidirectional) END) AS p_is_bidirectional,
     r_length,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_length ELSE gtfs_vc_trim(r_length) END) AS p_length,
     r_traversal_time,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_traversal_time ELSE gtfs_vc_trim(r_traversal_time) END) AS p_traversal_time,
     r_stair_count,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_stair_count ELSE gtfs_vc_trim(r_stair_count) END) AS p_stair_count,
     r_max_slope,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_max_slope ELSE gtfs_vc_trim(r_max_slope) END) AS p_max_slope,
     r_min_width,
@@ -2480,21 +2511,21 @@ FROM (
     r_route_long_name,
     r_route_desc,
     r_route_type,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_route_type ELSE gtfs_vc_trim(r_route_type) END) AS p_route_type,
     r_route_url,
     r_route_color,
     gtfs_vc_color(CASE WHEN trimmed THEN r_route_color ELSE gtfs_vc_trim(r_route_color) END) AS p_route_color,
     r_route_text_color,
     gtfs_vc_color(CASE WHEN trimmed THEN r_route_text_color ELSE gtfs_vc_trim(r_route_text_color) END) AS p_route_text_color,
     r_route_sort_order,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_route_sort_order ELSE gtfs_vc_trim(r_route_sort_order) END) AS p_route_sort_order,
     r_continuous_pickup,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
     r_continuous_drop_off,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
     r_network_id,
     r_cemv_support,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_cemv_support ELSE gtfs_vc_trim(r_cemv_support) END) AS p_cemv_support
   FROM (
     SELECT d.csv_row_number,
       d.plain,
@@ -2884,15 +2915,15 @@ FROM (
     r_trip_headsign,
     r_trip_short_name,
     r_direction_id,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_direction_id ELSE gtfs_vc_trim(r_direction_id) END) AS p_direction_id,
     r_block_id,
     r_shape_id,
     r_wheelchair_accessible,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_wheelchair_accessible ELSE gtfs_vc_trim(r_wheelchair_accessible) END) AS p_wheelchair_accessible,
     r_bikes_allowed,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_bikes_allowed ELSE gtfs_vc_trim(r_bikes_allowed) END) AS p_bikes_allowed,
     r_cars_allowed,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_cars_allowed ELSE gtfs_vc_trim(r_cars_allowed) END) AS p_cars_allowed,
     r_safe_duration_factor,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_safe_duration_factor ELSE gtfs_vc_trim(r_safe_duration_factor) END) AS p_safe_duration_factor,
     r_safe_duration_offset,
@@ -3287,24 +3318,24 @@ FROM (
     r_location_group_id,
     r_location_id,
     r_stop_sequence,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_stop_sequence ELSE gtfs_vc_trim(r_stop_sequence) END) AS p_stop_sequence,
     r_stop_headsign,
     r_start_pickup_drop_off_window,
     gtfs_vc_wide_time(CASE WHEN trimmed THEN r_start_pickup_drop_off_window ELSE gtfs_vc_trim(r_start_pickup_drop_off_window) END) AS p_start_pickup_drop_off_window,
     r_end_pickup_drop_off_window,
     gtfs_vc_wide_time(CASE WHEN trimmed THEN r_end_pickup_drop_off_window ELSE gtfs_vc_trim(r_end_pickup_drop_off_window) END) AS p_end_pickup_drop_off_window,
     r_pickup_type,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_pickup_type ELSE gtfs_vc_trim(r_pickup_type) END) AS p_pickup_type,
     r_drop_off_type,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_drop_off_type ELSE gtfs_vc_trim(r_drop_off_type) END) AS p_drop_off_type,
     r_continuous_pickup,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_continuous_pickup ELSE gtfs_vc_trim(r_continuous_pickup) END) AS p_continuous_pickup,
     r_continuous_drop_off,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_continuous_drop_off ELSE gtfs_vc_trim(r_continuous_drop_off) END) AS p_continuous_drop_off,
     r_shape_dist_traveled,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled,
     r_timepoint,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_timepoint ELSE gtfs_vc_trim(r_timepoint) END) AS p_timepoint,
     r_pickup_booking_rule_id,
     r_drop_off_booking_rule_id
   FROM (
@@ -3794,7 +3825,7 @@ FROM (
     r_shape_pt_lon,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_pt_lon ELSE gtfs_vc_trim(r_shape_pt_lon) END) AS p_shape_pt_lon,
     r_shape_pt_sequence,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_shape_pt_sequence ELSE gtfs_vc_trim(r_shape_pt_sequence) END) AS p_shape_pt_sequence,
     r_shape_dist_traveled,
     gtfs_vc_wide_double(CASE WHEN trimmed THEN r_shape_dist_traveled ELSE gtfs_vc_trim(r_shape_dist_traveled) END) AS p_shape_dist_traveled
   FROM (
@@ -4004,19 +4035,19 @@ FROM (
     row_length,
     r_service_id,
     r_monday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_monday ELSE gtfs_vc_trim(r_monday) END) AS p_monday,
     r_tuesday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_tuesday ELSE gtfs_vc_trim(r_tuesday) END) AS p_tuesday,
     r_wednesday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_wednesday ELSE gtfs_vc_trim(r_wednesday) END) AS p_wednesday,
     r_thursday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_thursday ELSE gtfs_vc_trim(r_thursday) END) AS p_thursday,
     r_friday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_friday ELSE gtfs_vc_trim(r_friday) END) AS p_friday,
     r_saturday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_saturday ELSE gtfs_vc_trim(r_saturday) END) AS p_saturday,
     r_sunday,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_sunday ELSE gtfs_vc_trim(r_sunday) END) AS p_sunday,
     r_start_date,
     gtfs_vc_date(CASE WHEN trimmed THEN r_start_date ELSE gtfs_vc_trim(r_start_date) END) AS p_start_date,
     r_end_date,
@@ -4371,7 +4402,7 @@ FROM (
     r_date,
     gtfs_vc_date(CASE WHEN trimmed THEN r_date ELSE gtfs_vc_trim(r_date) END) AS p_date,
     r_exception_type,
-    gtfs_vc_int(CASE WHEN trimmed THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
+    gtfs_vc_wide_int(CASE WHEN trimmed THEN r_exception_type ELSE gtfs_vc_trim(r_exception_type) END) AS p_exception_type
   FROM (
     SELECT d.csv_row_number,
       d.plain,
