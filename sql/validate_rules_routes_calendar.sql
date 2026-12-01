@@ -259,14 +259,22 @@ WITH block_trips AS (
     AND gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'calendar.txt', 'calendar_dates.txt'])
 ), edges AS (
   -- The first stop time by (stop_sequence, csv_row_number), absent sequences last, and the last one by (stop_sequence
-  -- DESC, csv_row_number DESC), absent sequences last: arg_min/arg_max per trip, with no sort.
-  SELECT e.trip_id, e.f.a AS first_arr, e.f.d AS first_dep, e.l.a AS last_arr, e.l.d AS last_dep
+  -- DESC, csv_row_number DESC), absent sequences last: arg_min_null/arg_max_null per trip, with no sort. Each key is
+  -- one HUGEINT, (sequence rank) * 2^64 + csv_row_number: for the first, stop_sequence + 2^31, or 2^32 when absent;
+  -- for the last, stop_sequence + 2^31 + 1, or 0 when absent. The times are one BIGINT, arrival * 2^32 + departure
+  -- + 2^31, NULL when either is absent (such a trip has no interval).
+  SELECT e.trip_id, e.f >> 32 AS first_arr, (e.f & 4294967295) - 2147483648 AS first_dep,
+    e.l >> 32 AS last_arr, (e.l & 4294967295) - 2147483648 AS last_dep
   FROM (
     SELECT s.trip_id,
-      arg_min({'a': s.arrival_time, 'd': s.departure_time},
-              {'n': s.stop_sequence IS NULL, 'q': coalesce(s.stop_sequence, 0), 'r': s.csv_row_number}) AS f,
-      arg_max({'a': s.arrival_time, 'd': s.departure_time},
-              {'n': s.stop_sequence IS NOT NULL, 'q': coalesce(s.stop_sequence, 0), 'r': s.csv_row_number}) AS l
+      arg_min_null(s.arrival_time::BIGINT * 4294967296 + (s.departure_time::BIGINT + 2147483648),
+                   CASE WHEN s.stop_sequence IS NULL THEN 4294967296
+                        ELSE s.stop_sequence::BIGINT + 2147483648 END::HUGEINT * 18446744073709551616
+                   + s.csv_row_number) AS f,
+      arg_max_null(s.arrival_time::BIGINT * 4294967296 + (s.departure_time::BIGINT + 2147483648),
+                   CASE WHEN s.stop_sequence IS NULL THEN 0
+                        ELSE s.stop_sequence::BIGINT + 2147483649 END::HUGEINT * 18446744073709551616
+                   + s.csv_row_number) AS l
     FROM gtfs_v_stop_times s
     WHERE s.trip_id IN (SELECT b.trip_id FROM block_trips b)
     GROUP BY s.trip_id
