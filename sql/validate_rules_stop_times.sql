@@ -660,34 +660,23 @@ lead_trip AS (
   WHERE m.first_row = m.lead_tk
 ),
 -- The stop times of the lead trips in byTripId order (idx), with their stop's location, and from the same sort:
--- start_ok, whether the first stop time has a location and a departure (validateConsecutiveStops does nothing
--- otherwise); (plat, plon), the last location before each stop time, (0, 0) when none (validateFarStops: the first
--- stop counts as located at (0, 0) when it has no location); for validateConsecutiveStops, prev, the last earlier
--- stop time it accepts as an end (a location and an arrival), else the first one, and stuck_before, how many of those
--- lack a departure (the start sticks to the first accepted end without a departure, and the first stop time has one).
+-- pdep and prow, the departure and file row of the stop time before; (plat, plon), the last location before each stop
+-- time, (0, 0) when none (validateFarStops: the first stop counts as located at (0, 0) when it has no location); nice,
+-- whether every stop time of the trip has a location, an arrival and a departure (validateConsecutiveStops then ends
+-- a pair at every stop time after the first, starting at the one before).
 ls AS (
   SELECT y.tk, y.trip_id, y.csv_row_number, y.arrival_time, y.departure_time, y.max_kph, y.stop_found, y.lat, y.lon,
     (row_number() OVER (PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) - 1)::INTEGER
       AS idx,
     lag(y.departure_time) OVER (PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS pdep,
-    first_value(y.lat IS NOT NULL AND y.departure_time IS NOT NULL) OVER (
-      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS start_ok,
-    coalesce(last_value(y.lat IGNORE NULLS) OVER (
+    lag(y.csv_row_number) OVER (PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number) AS prow,
+    coalesce(lag(y.lat IGNORE NULLS) OVER (
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number), 0.0) AS plat,
+    coalesce(lag(y.lon IGNORE NULLS) OVER (
+      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number), 0.0) AS plon,
+    bool_and(y.lat IS NOT NULL AND y.arrival_time IS NOT NULL AND y.departure_time IS NOT NULL) OVER (
       PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
-      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plat,
-    coalesce(last_value(y.lon IGNORE NULLS) OVER (
-      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
-      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0.0) AS plon,
-    coalesce(sum((y.lat IS NOT NULL AND y.arrival_time IS NOT NULL AND y.departure_time IS NULL)::INTEGER) OVER (
-      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
-      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before,
-    coalesce(last_value(CASE WHEN y.lat IS NOT NULL AND y.arrival_time IS NOT NULL
-                             THEN {'r': y.csv_row_number, 'd': y.departure_time, 'lat': y.lat, 'lon': y.lon} END
-                        IGNORE NULLS) OVER (
-      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number
-      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
-      first_value({'r': y.csv_row_number, 'd': y.departure_time, 'lat': y.lat, 'lon': y.lon}) OVER (
-      PARTITION BY y.tk ORDER BY coalesce(y.stop_sequence, 0), y.csv_row_number)) AS prev
+      ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS nice
   FROM (
     SELECT lt.tk, x.trip_id, x.csv_row_number, x.stop_sequence, x.arrival_time, x.departure_time, lt.max_kph,
       p.stop_id IS NOT NULL AS stop_found, p.lat, p.lon
@@ -695,39 +684,21 @@ ls AS (
     LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = x.stop_id
   ) y
 ),
--- validateConsecutiveStops: an accepted end after the first stop time, while the start has not stuck.
-consecutive AS (
-  SELECT r.*, CASE WHEN r.is_end THEN r.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(r.arrival_time, r.prev.d)
-              END AS speed_kph
-  FROM (
-    SELECT q.*, CASE WHEN q.is_end THEN gtfs_validation_distance_m(q.prev.lat, q.prev.lon, q.lat, q.lon) / 1000
-                END AS distance_km
-    FROM (
-      SELECT a.*, a.start_ok AND a.idx > 0 AND a.lat IS NOT NULL AND a.arrival_time IS NOT NULL
-        AND a.stuck_before = 0 AS is_end
-      FROM ls a
-    ) q
-  ) r
-),
 -- validateFarStops: distancesKm[i] is the distance from the last located stop to stop i + 1, 0 when stop i + 1 has
--- no location. cum is its prefix sum. c_* are the consecutive notice's values when that stop time ends one.
+-- no location. cum is its prefix sum.
 -- Keep cum's window as it is (by trip_id, over every stop time of the lead trips): a windowed sum adds in an order
 -- that depends on where each partition lands among the others, so another key or row set changes distanceKm's last
 -- bits.
 seg AS MATERIALIZED (
-  SELECT l.tk, l.idx, l.arrival_time, l.departure_time, l.stop_found, l.max_kph,
+  SELECT l.tk, l.idx, l.csv_row_number, l.arrival_time, l.departure_time, l.stop_found, l.max_kph, l.nice,
     sum(l.term) OVER (PARTITION BY l.trip_id ORDER BY l.idx ROWS UNBOUNDED PRECEDING) AS cum,
-    l.term AS step, l.pdep, l.c_row1, l.c_row2, l.c_dep1, l.c_speed, l.c_dist
+    l.term AS step, l.pdep, l.prow
   FROM (
-    SELECT c.tk, c.trip_id, c.idx, c.arrival_time, c.departure_time, c.stop_found, c.max_kph, c.pdep,
+    SELECT c.tk, c.trip_id, c.idx, c.csv_row_number, c.arrival_time, c.departure_time, c.stop_found, c.max_kph, c.nice,
+      c.pdep, c.prow,
       CASE WHEN c.idx > 0 AND c.lat IS NOT NULL
-           THEN gtfs_validation_distance_m(c.plat, c.plon, c.lat, c.lon) / 1000 ELSE 0 END AS term,
-      CASE WHEN c.speed_kph > c.max_kph THEN c.prev.r END AS c_row1,
-      CASE WHEN c.speed_kph > c.max_kph THEN c.csv_row_number END AS c_row2,
-      CASE WHEN c.speed_kph > c.max_kph THEN c.prev.d END AS c_dep1,
-      CASE WHEN c.speed_kph > c.max_kph THEN c.speed_kph END AS c_speed,
-      CASE WHEN c.speed_kph > c.max_kph THEN c.distance_km END AS c_dist
-    FROM consecutive c
+           THEN gtfs_validation_distance_m(c.plat, c.plon, c.lat, c.lon) / 1000 ELSE 0 END AS term
+    FROM ls c
   ) l
 ),
 -- A pair is fast when (e.cum - s.cum) * 3600 / seconds > max_kph, and seconds >= e.arrival - s.departure
@@ -795,9 +766,54 @@ far_st AS MATERIALIZED (
   FROM gtfs_v_stop_times x
   WHERE x.trip_id IN (SELECT m.trip_id FROM far f JOIN member m ON m.lead_tk = f.tk WHERE f.report)
 ),
--- The two stop times of each consecutive notice.
+-- The two stop times of each consecutive notice. On a nice trip, every stop time after the first ends a pair with the
+-- one before, whose distance is step (the same expression on the same two locations). On the other trips,
+-- validateConsecutiveStops' walk: start_ok, whether the first stop time has a location and a departure (it does
+-- nothing otherwise); prev, the last earlier stop time it accepts as an end (a location and an arrival), else the
+-- first one, and stuck_before, how many of those lack a departure (the start sticks to the first accepted end without
+-- a departure, and the first stop time has one).
+irr_ls AS (
+  SELECT g.tk, g.idx, g.csv_row_number, g.arrival_time, g.departure_time, p.lat, p.lon,
+    first_value(p.lat IS NOT NULL AND g.departure_time IS NOT NULL) OVER (PARTITION BY g.tk ORDER BY g.idx)
+      AS start_ok,
+    coalesce(sum((p.lat IS NOT NULL AND g.arrival_time IS NOT NULL AND g.departure_time IS NULL)::INTEGER) OVER (
+      PARTITION BY g.tk ORDER BY g.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS stuck_before,
+    coalesce(last_value(CASE WHEN p.lat IS NOT NULL AND g.arrival_time IS NOT NULL
+                             THEN {'r': g.csv_row_number, 'd': g.departure_time, 'lat': p.lat, 'lon': p.lon} END
+                        IGNORE NULLS) OVER (
+      PARTITION BY g.tk ORDER BY g.idx ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),
+      first_value({'r': g.csv_row_number, 'd': g.departure_time, 'lat': p.lat, 'lon': p.lon}) OVER (
+      PARTITION BY g.tk ORDER BY g.idx)) AS prev
+  FROM seg g
+  JOIN gtfs_v_stop_times x ON x.csv_row_number = g.csv_row_number
+  LEFT JOIN gtfs_vr_stoptimes_stop_latlng() p ON p.stop_id = x.stop_id
+  WHERE NOT g.nice
+),
+irr_consecutive AS (
+  SELECT r.*, CASE WHEN r.is_end THEN r.distance_km * 3600 / gtfs_vr_stoptimes_seconds_between(r.arrival_time, r.prev.d)
+              END AS speed_kph
+  FROM (
+    SELECT q.*, CASE WHEN q.is_end THEN gtfs_validation_distance_m(q.prev.lat, q.prev.lon, q.lat, q.lon) / 1000
+                END AS distance_km
+    FROM (
+      SELECT a.*, a.start_ok AND a.idx > 0 AND a.lat IS NOT NULL AND a.arrival_time IS NOT NULL
+        AND a.stuck_before = 0 AS is_end
+      FROM irr_ls a
+    ) q
+  ) r
+),
 fast_pair AS MATERIALIZED (
-  SELECT g.tk, g.c_speed, g.c_dist, g.c_dep1, g.c_row1, g.c_row2 FROM seg g WHERE g.c_speed IS NOT NULL
+  SELECT f.tk, f.c_speed, f.c_dist, f.c_dep1, f.c_row1, f.c_row2 FROM (
+    SELECT g.tk, g.step * 3600 / gtfs_vr_stoptimes_seconds_between(g.arrival_time, g.pdep) AS c_speed,
+      g.step AS c_dist, g.pdep AS c_dep1, g.prow AS c_row1, g.csv_row_number AS c_row2, g.max_kph
+    FROM seg g
+    WHERE g.nice AND g.idx > 0
+  ) f
+  WHERE f.c_speed > f.max_kph
+  UNION ALL
+  SELECT c.tk, c.speed_kph, c.distance_km, c.prev.d, c.prev.r, c.csv_row_number
+  FROM irr_consecutive c JOIN lead_trip lt ON lt.tk = c.tk
+  WHERE c.speed_kph > lt.max_kph
 ),
 pair_st AS (
   SELECT x.csv_row_number, x.stop_sequence, x.stop_id, x.arrival_time, p.stop_name
