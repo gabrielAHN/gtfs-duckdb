@@ -12,7 +12,9 @@ Run: python3 -m unittest test.test_validation -v     (from the repository root)
 """
 
 import json
+import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -158,6 +160,49 @@ class LoaderTest(unittest.TestCase):
                     whole = harness.run(feed, queries=queries, macro_overrides=[WHOLE_TEXT_ONLY])
                 for key in ("notices", "files", "entities"):
                     self.assertEqual(lines[key], whole[key], f"{name}: {key}")
+
+    def test_hex_floats_round_as_java(self):
+        # Double.parseDouble's hexadecimal form (FloatingDecimal.parseHexString) rounds to nearest even, as Python's
+        # float.fromhex does; Java gives Infinity where fromhex overflows. Both parsers and the wide one must agree.
+        rnd = random.Random(1202)
+        texts = ["0x1.4p5", "-0x1.4p5f", "0X.8P1D", "0x1.p-1074", "0x1p-1075", "0x1.0000000000001p-1075", "-0x0p0"]
+        texts += [
+            "0x1.fffffffffffff8p1023",
+            "0x1.fffffffffffff7ffp1023",
+            "0x1.00000000000008p0",
+            "0x1.00000000000018p0",
+        ]
+        texts += ["0x1.000000000000080000000000000000001p0", "0x0.00000000000008p-1022", "0x1p99999999999"]
+        for _ in range(400):
+            digits = "".join(
+                rnd.choice("0123456789abcdefABCDEF") for _ in range(rnd.choice([1, 2, 13, 14, 15, 16, 30]))
+            )
+            point = rnd.randrange(len(digits) + 1)
+            exp = abs(rnd.choice([0, 3, 52, 1000, 1020, 1023, 1030, 1070, 1074, 1080]) + rnd.randint(-6, 6))
+            texts.append(f"{rnd.choice(['', '-'])}0x{digits[:point]}.{digits[point:]}p{rnd.choice(['', '-'])}{exp}")
+
+        def expected(text):
+            try:
+                return float.fromhex(text.rstrip("fFdD"))
+            except OverflowError:
+                return -math.inf if text.startswith("-") else math.inf
+
+        values = ", ".join(f"('{t}')" for t in texts)
+        sql = (
+            "SELECT t, gtfs_vc_double(t)::VARCHAR AS d, gtfs_vc_wide_double(t)::VARCHAR AS w"
+            f" FROM (VALUES {values}) v(t) ORDER BY t"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = harness.materialize("base", Path(tmp) / "feed")
+            for bin_ in harness.duckdb_bins():
+                rows = harness.run(feed, bin=bin_, queries={"hex": sql})["hex"]
+                with self.subTest(bin=bin_):
+                    self.assertEqual(len(rows), len(texts))
+                    for row in rows:
+                        want = expected(row["t"])
+                        for k in "dw":
+                            got = float(row[k])
+                            self.assertEqual((got, math.copysign(1, got)), (want, math.copysign(1, want)), row)
 
     def test_files_over_one_row_group_load_completely(self):
         # DuckDB v2.0 runs the PRAGMA in one transaction (harness.emulated_pragma). There, an INSERT ... SELECT from a

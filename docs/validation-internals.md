@@ -145,6 +145,13 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    pattern matches, on v2.0.0 and v1.4.3), `gtfs_vc_wide_double` (a plain decimal number is cast after one regex,
    not two) and `gtfs_vc_wide_int` for integers and enums (one digit through `ascii()`, two to nine digits through a
    `GLOB` and a cast, anything else through `gtfs_vc_int`).
+   As in Java, `gtfs_vc_int` (`Integer.parseInt`, also for enums and the parts of a date) and `gtfs_vc_color` read
+   any Unicode decimal digit (`Character.digit`) and colours also full-width A to F: a value with a byte above 0x7F
+   is translated through the digit table that `test/validation/digits/GenDigits.java` generates from the oracle's
+   Java 17 (`java test/validation/digits/GenDigits.java sql/validate_core.sql` from the repository root); an ASCII
+   value never reaches it. `gtfs_vc_double` and `gtfs_vc_wide_double` read `Double.parseDouble`'s hexadecimal form
+   (`0x1.4p5`) after the decimal patterns fail, with `FloatingDecimal.parseHexString`'s rounding (to nearest even,
+   subnormals, overflow to Infinity, an exponent beyond int range; `test_hex_floats_round_as_java`).
    The lines and records have no reader after this step and are replaced with empty tables.
 5. Row-length notices (from `row_length`), then `gtfs_vc_cell_notices_<table>()`: the RowParser and
    DefaultFieldValidator checks on rows of the header's length. Its scan keeps every row that can have a notice, and

@@ -1,0 +1,64 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "08:10:00",
+    "csvRowNumber1": 2,
+    "csvRowNumber2": 3,
+    "departureTime1": "08:00:00",
+    "distanceKm": 84.48646162037338,
+    "routeId": "R1",
+    "speedKph": 460.8352452020366,
+    "stopId1": "S1",
+    "stopId2": "S2",
+    "stopName1": "First Stop",
+    "stopName2": "Second Stop",
+    "stopSequence1": 1,
+    "stopSequence2": 10,
+    "tripCsvRowNumber": 2,
+    "tripId": "T1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_far_stops",
+   "notice": {
+    "arrivalTime2": "08:10:00",
+    "csvRowNumber1": 2,
+    "csvRowNumber2": 3,
+    "departureTime1": "08:00:00",
+    "distanceKm": 84.48646162037338,
+    "routeId": "R1",
+    "speedKph": 460.8352452020366,
+    "stopId1": "S1",
+    "stopId2": "S2",
+    "stopName1": "First Stop",
+    "stopName2": "Second Stop",
+    "stopSequence1": 1,
+    "stopSequence2": 10,
+    "tripCsvRowNumber": 2,
+    "tripId": "T1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+}

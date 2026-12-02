@@ -139,6 +139,7 @@ def wide_parsers():
         "  CASE WHEN regexp_full_match(s, '[+-]?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?') THEN TRY_CAST(s AS DOUBLE)\n"
         "       WHEN regexp_full_match(s, '[+-]?(?:NaN|Infinity|(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?)')\n"
         "       THEN TRY_CAST(CASE WHEN regexp_matches(s, '[fFdD]$') THEN regexp_replace(s, '[fFdD]$', '') ELSE s END AS DOUBLE)\n"
+        "       WHEN regexp_full_match(s, gtfs_vc_hex_double_re()) THEN gtfs_vc_hex_double(s)\n"
         "  END\n"
         ");"
     )
