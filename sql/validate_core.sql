@@ -899,19 +899,19 @@ CREATE OR REPLACE MACRO gtfs_vc_hex_double_keep(m, l, sticky, lead, k) AS (
                                          AND (sticky OR ((m >> (l - k)) & 1) = 1)) THEN 1 ELSE 0 END)::DOUBLE
             * pow(2.0, lead - k + 1) END
 );
-CREATE OR REPLACE MACRO gtfs_vc_hex_double_bits(m, l, sticky, lead) AS (
-  gtfs_vc_hex_double_keep(m, l, sticky, lead, CASE WHEN lead >= -1022 THEN 53 ELSE lead + 1075 END)
-);
 -- The magnitude of hex digits d (the first one not 0) times 2^e: the first 15 digits as an integer m of l bits (60 at
 -- most, room for the 53 kept and the round bit), and whether a later digit is not 0 (sticky). The leading bit is
--- 2^lead; a normal double keeps 53 bits, a subnormal the bits down to 2^-1074.
+-- 2^lead; a normal double keeps 53 bits, a subnormal the bits down to 2^-1074. The parts are computed once, in a
+-- struct read by a lambda: a macro repeats its arguments' text at each use.
 CREATE OR REPLACE MACRO gtfs_vc_hex_double_round(d, e) AS (
-  gtfs_vc_hex_double_bits(('0x' || left(d, 15))::BIGINT,
-    4 * (least(length(d), 15) - 1) + CASE WHEN d[1] = '1' THEN 1 WHEN d[1] IN ('2', '3') THEN 2
-                                          WHEN d[1] IN ('4', '5', '6', '7') THEN 3 ELSE 4 END,
-    rtrim(substr(d, 16), '0') <> '',
-    e + 4 * (length(d) - 1) + CASE WHEN d[1] = '1' THEN 0 WHEN d[1] IN ('2', '3') THEN 1
-                                   WHEN d[1] IN ('4', '5', '6', '7') THEN 2 ELSE 3 END)
+  list_transform([{'m': ('0x' || left(d, 15))::BIGINT,
+                   'l': 4 * (least(length(d), 15) - 1) + CASE WHEN d[1] = '1' THEN 1 WHEN d[1] IN ('2', '3') THEN 2
+                                                              WHEN d[1] IN ('4', '5', '6', '7') THEN 3 ELSE 4 END,
+                   'sticky': rtrim(substr(d, 16), '0') <> '',
+                   'lead': e + 4 * (length(d) - 1) + CASE WHEN d[1] = '1' THEN 0 WHEN d[1] IN ('2', '3') THEN 1
+                                                          WHEN d[1] IN ('4', '5', '6', '7') THEN 2 ELSE 3 END}],
+    lambda v: gtfs_vc_hex_double_keep(v.m, v.l, v.sticky, v.lead,
+                                      CASE WHEN v.lead >= -1022 THEN 53 ELSE v.lead + 1075 END))[1]
 );
 -- Significant digits d, nf fraction digits, the exponent's sign and digits ed (leading zeros stripped). No digits give
 -- zero; an exponent beyond int range (Integer.parseInt fails) infinity or zero.
@@ -929,8 +929,8 @@ CREATE OR REPLACE MACRO gtfs_vc_hex_double_parts(p) AS (
 -- Its value, rounded to nearest even as Java does, from a text that matches gtfs_vc_hex_double_re(): the sign times the
 -- significant hex digits (leading zeros stripped) times 2 to the exponent less 4 per fraction digit.
 CREATE OR REPLACE MACRO gtfs_vc_hex_double(s) AS (
-  gtfs_vc_hex_double_parts(regexp_extract(s, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?)([0-9]+)',
-                                          ['sgn', 'ip', 'fp', 'esgn', 'ed']))
+  list_transform([regexp_extract(s, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?)([0-9]+)',
+                                 ['sgn', 'ip', 'fp', 'esgn', 'ed'])], lambda p: gtfs_vc_hex_double_parts(p))[1]
 );
 -- Double.parseDouble: trims chars <= ' ', decimal with optional exponent and f/F/d/D suffix, NaN, Infinity, or the
 -- hexadecimal form (gtfs_vc_hex_double).
