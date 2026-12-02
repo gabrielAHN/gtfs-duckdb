@@ -229,6 +229,9 @@ The rules follow the official validator's Java code, but a few cases can still c
 - In the message of `csv_parsing_failed`, the CSV parser the official validator uses (univocity) drops NUL characters
   from some quoted values, and for a row of more than 512 columns it can add a note about line separators left over
   from an earlier value. This port keeps the NUL characters and leaves that note out.
+- When the 4096-unit limit of `csv_parsing_failed` splits a character above U+FFFF (an emoji counts two UTF-16 units),
+  this port's `parsedContent` leaves that character out. The official validator's holds half of it (a lone
+  surrogate), so its `report.json` is not valid JSON.
 - When trips follow the same stops and times, `fast_travel_between_consecutive_stops` reports the first trip in Java's
   hash map order. This port reproduces that order, except when a single hash bucket holds 8 or more trips.
 - Java's check for overlapping trips in a block treats services whose first common date is 1 January 1970 as never
