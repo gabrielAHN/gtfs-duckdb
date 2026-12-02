@@ -122,6 +122,11 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    `gtfs_vc_text.records` says which. Otherwise `gtfs_vc_all_records()` parses the lines again each time a step reads
    them, which costs less than writing them: the records took 1.5 GiB for Paris's `stop_times.txt`, more than the
    lines.
+   univocity's 4096 is a count of UTF-16 units (`String.length()`; a code point above U+FFFF counts two) of what it
+   appends for a value: a quoted value's content, an unquoted value without its leading whitespace but with its
+   trailing whitespace (dropped only after the limit is checked). `max_len` counts the same way
+   (`gtfs_vc_token_counted`, `gtfs_vc_utf16_length`), and only for a line over 4096 bytes: a code point never takes
+   fewer UTF-8 bytes than UTF-16 units, so a shorter line cannot reach the limit.
 3. The header record (found once and kept in `gtfs_vc_text`, parsing only the first line that is neither empty nor a
    comment), its notices and `gtfs_vc_pos` (each schema column's position in the header).
 4. `gtfs_vc_wide_<table>` from `gtfs_vc_wide_build_<table>()`: one row per data row, with `row_length` (NULL when the

@@ -568,6 +568,24 @@ CREATE OR REPLACE MACRO gtfs_vc_token_value(body, lb, is_comment) AS (
   END
 );
 
+-- String.length(): UTF-16 code units, two for a code point above U+FFFF. Such a code point takes 4 UTF-8 bytes, so a
+-- text with fewer than 3 bytes more than code points has none. univocity's maxCharsPerColumn counts these units.
+CREATE OR REPLACE MACRO gtfs_vc_utf16_length(s) AS (
+  length(s) + CASE WHEN strlen(s) - length(s) < 3 THEN 0
+                   ELSE length(regexp_replace(s, '[^\x{10000}-\x{10FFFF}]', '', 'g')) END
+);
+-- What univocity appends for a token's value, which maxCharsPerColumn (4096) limits: a quoted value as
+-- gtfs_vc_token_value gives it; an unquoted one without its leading chars <= ' ' (skipped before the value) but with
+-- its trailing ones (DefaultCharAppender.appendIgnoringWhitespace stores them and drops them only at the end).
+CREATE OR REPLACE MACRO gtfs_vc_token_counted(body, lb, is_comment) AS (
+  CASE WHEN is_comment THEN NULL WHEN NOT starts_with(lb, '"') THEN lb ELSE gtfs_vc_token_value(body, lb, false) END
+);
+-- The UTF-16 length of a line's longest counted value (gtfs_vc_token_counted), its line read as one record.
+CREATE OR REPLACE MACRO gtfs_vc_line_max_len(line) AS (
+  list_max(list_transform(regexp_extract_all(chr(10) || line, gtfs_vc_token_re()),
+    lambda t: gtfs_vc_utf16_length(gtfs_vc_token_counted(t[2:], gtfs_vc_ltrim(t[2:]), starts_with(t, chr(10) || '#')))))
+);
+
 -- Records of gtfs_vc_lines, one per line, run in parallel over the lines. A line without a quote splits on commas; a
 -- line with one is tokenized with gtfs_vc_token_re as the whole text would be. Both give gtfs_vc_parse_records'
 -- records unless a quoted value runs past the end of its line: kind 'open' marks such a line, and validate_load.sql
@@ -617,8 +635,9 @@ r AS (
   FROM t
 )
 SELECT line_no AS rec_no, line_no AS csv_row_number, kind, fields,
-  -- only a line longer than 4096 bytes can hold a value longer than 4096 chars (gtfs_vc_failure)
-  CASE WHEN strlen(line) > 4096 THEN list_max(list_transform(fields, lambda f: length(f))) END AS max_len,
+  -- only a line longer than 4096 bytes can hold a value longer than 4096 UTF-16 units (gtfs_vc_failure): a code point
+  -- takes at least as many UTF-8 bytes as UTF-16 units
+  CASE WHEN strlen(line) > 4096 THEN gtfs_vc_line_max_len(line) END AS max_len,
   plain
 FROM r;
 
@@ -651,7 +670,9 @@ tok2 AS (
 ),
 tok3 AS (
   SELECT rec_no, tok_no, line_end, is_comment, body, starts_with(lb, '"') AND NOT is_comment AS quoted,
-    gtfs_vc_token_value(body, lb, is_comment) AS value
+    gtfs_vc_token_value(body, lb, is_comment) AS value,
+    -- only a token longer than 4096 bytes can count more than 4096 UTF-16 units (gtfs_vc_line_records)
+    CASE WHEN strlen(body) > 4096 THEN gtfs_vc_utf16_length(gtfs_vc_token_counted(body, lb, is_comment)) END AS len
   FROM tok2
 ),
 slow AS (
@@ -660,11 +681,10 @@ slow AS (
          WHEN count(*) = 1 AND NOT bool_or(quoted) AND max(body) = '' THEN 'empty'
          WHEN count(*) = 1 AND NOT bool_or(quoted) AND gtfs_vc_trim(max(body)) = '' THEN 'ws'
          ELSE 'row' END AS kind,
-    list(value ORDER BY tok_no) AS fields
+    list(value ORDER BY tok_no) AS fields, max(len) AS max_len
   FROM tok3 GROUP BY rec_no
 )
-SELECT rec_no, csv_row_number, kind, fields, list_max(list_transform(fields, lambda f: length(f))) AS max_len,
-  false AS plain
+SELECT rec_no, csv_row_number, kind, fields, max_len, false AS plain
 FROM slow;
 
 -- The header record: the first record that is not empty or a comment (a whitespace-only one gives one empty name).
@@ -687,9 +707,11 @@ SELECT header_rec AS rec_no, header_row AS csv_row_number, header_names AS names
 FROM gtfs_vc_text WHERE header_rec IS NOT NULL;
 
 -- univocity TextParsingException (csv_parsing_failed): the first record with a value longer than maxCharsPerColumn
--- (4096) or more than maxColumns (512) values. Positions are recomputed from the text with offsets (only when such a
--- record exists): charIndex is the offset after the first char past 4096 (or after the terminator of the 513th value),
--- lineIndex the line feeds before it, record the data records before it.
+-- (4096 UTF-16 units, counted as gtfs_vc_token_counted) or more than maxColumns (512) values. Positions are recomputed
+-- from the text with offsets (only when such a record exists): charIndex is the UTF-16 offset after the first unit past
+-- 4096 (or after the terminator of the 513th value), lineIndex the line feeds before it, record the data records
+-- before it. parsedContent is the first 4096 units; where the limit splits a code point above U+FFFF, Java's
+-- report.json holds half of it and is not valid JSON, and this one leaves the code point out.
 
 -- ArgumentUtils.displayLineSeparators(text, true): each CR or LF becomes [cr] or [lf] followed by the character itself;
 -- a CR LF or LF CR pair becomes [crlf] or [lfcr] followed by the pair.
@@ -698,17 +720,21 @@ CREATE OR REPLACE MACRO gtfs_vc_display_line_separators(s) AS (
     '[' || chr(13) || chr(10) || ']', '[crlf]'), '[' || chr(10) || chr(13) || ']', '[lfcr]'),
     '[' || chr(13) || ']', '[cr]'), '[' || chr(10) || ']', '[lf]')
 );
+-- The longest prefix of s of at most n UTF-16 units. Each code point becomes 'a', or 'ab' above U+FFFF; the first n
+-- of those letters hold one 'a' per code point that starts within n units. A code point split by the limit is left out.
+CREATE OR REPLACE MACRO gtfs_vc_utf16_left_units(s, n, w) AS (
+  left(s, length(replace(left(w, n), 'b', '')) - (substr(w, n, 2) = 'ab')::INTEGER)
+);
+CREATE OR REPLACE MACRO gtfs_vc_utf16_left(s, n) AS (
+  CASE WHEN strlen(s) - length(s) < 3 THEN left(s, n)
+       ELSE gtfs_vc_utf16_left_units(s, n, array_to_string(list_transform(string_split(left(s, n), ''),
+                                                               lambda c: CASE WHEN strlen(c) = 4 THEN 'ab' ELSE 'a' END), ''))
+  END
+);
 CREATE OR REPLACE MACRO gtfs_vc_failure() AS TABLE
 WITH f AS (
-  SELECT rec_no, fields,
-    list_position(list_transform(fields, lambda x: coalesce(length(x), 0) > 4096), true) AS long_pos
-  FROM gtfs_vc_records WHERE kind = 'row' AND (max_len > 4096 OR len(fields) > 512)
+  SELECT rec_no FROM gtfs_vc_records WHERE kind = 'row' AND (max_len > 4096 OR len(fields) > 512)
   ORDER BY rec_no LIMIT 1
-),
-e AS (
-  SELECT rec_no, fields, long_pos, long_pos IS NOT NULL AND long_pos <= 512 AS is_long,
-    CASE WHEN long_pos IS NOT NULL AND long_pos <= 512 THEN long_pos ELSE 513 END AS tok_col
-  FROM f
 ),
 tokens AS (
   SELECT unnest(tk) AS tok, unnest(range(1, len(tk) + 1)) AS tok_no
@@ -720,29 +746,43 @@ pos AS (
     sum((left(tok, 1) = chr(10))::INTEGER) OVER w AS rec_no
   FROM tokens WINDOW w AS (ORDER BY tok_no ROWS UNBOUNDED PRECEDING)
 ),
+-- The record's tokens, with what univocity appends for each (gtfs_vc_token_counted) and where that starts in the text
+-- (after the leading chars <= ' ' and the opening quote).
 rt AS (
-  SELECT p.*, row_number() OVER (ORDER BY tok_no) AS col_no FROM pos p WHERE p.rec_no = (SELECT rec_no FROM f)
+  SELECT p.*, row_number() OVER (ORDER BY tok_no) AS col_no, starts_with(gtfs_vc_ltrim(p.tok[2:]), '"') AS quoted,
+    gtfs_vc_token_counted(p.tok[2:], gtfs_vc_ltrim(p.tok[2:]), false) AS counted,
+    p.body_start + length(p.tok) - 1 - length(gtfs_vc_ltrim(p.tok[2:])) + starts_with(gtfs_vc_ltrim(p.tok[2:]), '"')::INTEGER
+      AS value_start
+  FROM pos p WHERE p.rec_no = (SELECT rec_no FROM f)
+),
+e AS (
+  SELECT f.rec_no, l.long_pos, l.long_pos IS NOT NULL AND l.long_pos <= 512 AS is_long,
+    CASE WHEN l.long_pos IS NOT NULL AND l.long_pos <= 512 THEN l.long_pos ELSE 513 END AS tok_col
+  FROM f, (SELECT min(col_no) AS long_pos FROM rt WHERE gtfs_vc_utf16_length(counted) > 4096) l
 ),
 hr AS (SELECT rec_no, names FROM gtfs_vc_header_record()),
 c AS (
-  SELECT e.rec_no, e.is_long, e.fields, e.long_pos,
-    CASE WHEN e.is_long
-         THEN rt.body_start + (length(rt.tok) - 1 - length(gtfs_vc_ltrim(rt.tok[2:])))
-              + starts_with(gtfs_vc_ltrim(rt.tok[2:]), '"')::INTEGER + 4096 + 1
-         ELSE rt.body_start + length(rt.tok) END AS char_index,
+  SELECT e.rec_no, e.is_long, e.long_pos, rt.tok, rt.body_start, rt.value_start, rt.quoted, rt.counted,
+    CASE WHEN e.is_long THEN gtfs_vc_utf16_left(rt.counted, 4096) ELSE '' END AS parsed,
     (SELECT count(*) FROM gtfs_vc_records r, hr
      WHERE r.kind = 'row' AND r.rec_no > hr.rec_no AND r.rec_no < e.rec_no) AS record,
     e.rec_no = (SELECT rec_no FROM hr) AS at_header
   FROM e JOIN rt ON rt.col_no = e.tok_col
 ),
+-- charIndex counts the UTF-16 units read: the text before the value, the 4096 units appended (a quote inside a quoted
+-- value was read as two), then the char that did not fit (two for a quote). Else the 513th value and its terminator.
 d AS (
   SELECT c.*,
+    CASE WHEN is_long
+         THEN gtfs_vc_utf16_length(left(t.text, value_start)) + 4096
+              + CASE WHEN quoted THEN length(parsed) - length(replace(parsed, '"', '')) ELSE 0 END
+              + CASE WHEN quoted AND substr(counted, length(parsed) + 1, 1) = '"' THEN 2 ELSE 1 END
+         ELSE gtfs_vc_utf16_length(left(t.text, body_start + length(tok) - 1)) + 1 END AS char_index,
     CASE WHEN is_long THEN long_pos - 1 ELSE 513 END AS column_index,
     (SELECT length(x) - length(replace(x, chr(10), ''))
-     FROM (SELECT substr(t.text, 1, (CASE WHEN c.is_long THEN c.char_index - 1 ELSE c.char_index END)::BIGINT) AS x
-           FROM gtfs_vc_text t)) AS line_index,
-    CASE WHEN is_long THEN left(fields[long_pos], 4096) ELSE '' END AS parsed
-  FROM c
+     FROM (SELECT left(t.text, (CASE WHEN c.is_long THEN c.value_start + length(c.parsed)
+                                     ELSE c.body_start + length(c.tok) END)::BIGINT) AS x)) AS line_index
+  FROM c, gtfs_vc_text t
 )
 SELECT rec_no, at_header,
   gtfs_validation_notice(json_object('filename', (SELECT filename FROM gtfs_vc_text), 'charIndex', char_index,
