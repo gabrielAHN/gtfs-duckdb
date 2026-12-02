@@ -157,6 +157,20 @@ class ValidateSqlTest(unittest.TestCase):
                 self.assertNotEqual(proc.returncode, 0, proc.stdout[-2000:])
                 self.assertIn("which DuckDB reads as a file pattern", proc.stderr)
 
+    def test_impossible_date_is_an_error(self):
+        # Both refuse a YYYY-MM-DD text that names no day before returning or running any statement.
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = harness.materialize("base", Path(tmp) / "feed")
+            for date in ("2026-02-30", "1900-02-29", "2026-00-10", "2026-04-31"):
+                for name, sql in (
+                    ("function", f"SELECT * FROM gtfs_validate_sql({quote(feed)}, {quote(date)});"),
+                    ("pragma", f"PRAGMA gtfs_validate({quote(feed)}, {quote(date)});"),
+                ):
+                    with self.subTest(date=date, name=name):
+                        proc = self.run_cli(tmp, name, [sql])
+                        self.assertNotEqual(proc.returncode, 0, proc.stdout[-2000:])
+                        self.assertIn(f"the date must be YYYY-MM-DD, got {date}", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

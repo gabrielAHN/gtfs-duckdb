@@ -461,14 +461,22 @@ def strip(rows):
 
 
 def _feed_dir(arg, tmp):
+    """A feed dir as it is, or a zip's root GTFS files extracted into tmp (what the official validator reads).
+
+    A zip with GTFS file names in a subfolder is refused: the official validator does not read those files (it reports
+    invalid_input_files_in_subfolder), and this port only reads a directory's own files.
+    """
     p = Path(arg)
     if p.is_dir():
         return p
     with zipfile.ZipFile(p) as z:
-        for info in z.infolist():
-            name = Path(info.filename).name
-            if name in GTFS_FILENAMES and not info.is_dir():
-                (Path(tmp) / name).write_bytes(z.read(info))
+        files = [info for info in z.infolist() if not info.is_dir()]
+        nested = sorted(i.filename for i in files if "/" in i.filename and Path(i.filename).name in GTFS_FILENAMES)
+        if nested:
+            raise RuntimeError(f"{p} has GTFS files in a subfolder ({', '.join(nested[:5])}); zip them at its root")
+        for info in files:
+            if info.filename in GTFS_FILENAMES:
+                (Path(tmp) / info.filename).write_bytes(z.read(info))
     return Path(tmp)
 
 
@@ -498,7 +506,8 @@ def main(argv):
             for (code, sev), n in sorted(Counter((r["code"], r["severity"]) for r in ours).items()):
                 print(f"{sev:8} {code} {n}")
             return 0
-        report = oracle_report(feed, a.date)
+        # The oracle reads the zip itself, as a user would run it; ours its root files (_feed_dir).
+        report = oracle_report(a.targets[0], a.date)
         theirs, truncated = in_scope(report, registry(a.bin), strict=False)
         totals = {g["code"]: g["totalNotices"] for g in report["notices"]}
         missing, extra = compare(ours, theirs)

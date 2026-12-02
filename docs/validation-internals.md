@@ -357,7 +357,8 @@ of nested lambdas.
   (groups: core, generated, stops, stoptimes, routescal, shapes) limits the comparison to codes the stops group owns;
   codes shared with another group must then only produce no extra notice. CI runs the same tests against the built
   extension (`GTFS_EXTENSION`).
-- `python3 test/validation/harness.py diff <feed dir or zip>` compares a whole feed with the oracle, code by code.
+- `python3 test/validation/harness.py diff <feed dir or zip>` compares a feed with the oracle, code by code. For a
+  zip the oracle reads the zip itself and the port its root files; a zip with GTFS files in a subfolder is an error.
 - `python3 test/validation/gen_loader.py --check` fails when the generated loader blocks are out of date.
 - A notice whose file field names alternatives (`calendar.txt or calendar_dates.txt`) is in scope when every
   alternative is one of the 8 files.

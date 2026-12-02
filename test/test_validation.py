@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -421,6 +422,28 @@ class PipelineTest(unittest.TestCase):
                 queries={"state": "SELECT validation_date = current_date AS today FROM gtfs_validation_state"},
             )
         self.assertEqual(out["state"], [{"today": True}])
+
+    def test_diff_reads_a_zips_root_files(self):
+        # harness.py diff <zip>: the root GTFS files only (as the official validator, which reads the zip itself);
+        # GTFS file names in a subfolder are an error rather than files silently moved to the root.
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = harness.materialize("base", Path(tmp) / "feed")
+            root, nested = Path(tmp) / "root.zip", Path(tmp) / "nested.zip"
+            with zipfile.ZipFile(root, "w") as z:
+                for f in sorted(feed.glob("*.txt")):
+                    z.write(f, f.name)
+                z.writestr("extra/notes.txt", "x")
+            with zipfile.ZipFile(nested, "w") as z:
+                for f in sorted(feed.glob("*.txt")):
+                    z.write(f, f"gtfs/{f.name}")
+            out = Path(tmp) / "out"
+            out.mkdir()
+            self.assertEqual(
+                sorted(p.name for p in harness._feed_dir(root, out).iterdir()),
+                sorted(p.name for p in feed.glob("*.txt") if p.name in harness.GTFS_FILENAMES),
+            )
+            with self.assertRaisesRegex(RuntimeError, "has GTFS files in a subfolder"):
+                harness._feed_dir(nested, Path(tmp))
 
 
 class PlanTest(unittest.TestCase):
