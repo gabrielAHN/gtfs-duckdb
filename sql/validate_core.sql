@@ -580,11 +580,6 @@ CREATE OR REPLACE MACRO gtfs_vc_utf16_length(s) AS (
 CREATE OR REPLACE MACRO gtfs_vc_token_counted(body, lb, is_comment) AS (
   CASE WHEN is_comment THEN NULL WHEN NOT starts_with(lb, '"') THEN lb ELSE gtfs_vc_token_value(body, lb, false) END
 );
--- The UTF-16 length of a line's longest counted value (gtfs_vc_token_counted), its line read as one record.
-CREATE OR REPLACE MACRO gtfs_vc_line_max_len(line) AS (
-  list_max(list_transform(regexp_extract_all(chr(10) || line, gtfs_vc_token_re()),
-    lambda t: gtfs_vc_utf16_length(gtfs_vc_token_counted(t[2:], gtfs_vc_ltrim(t[2:]), starts_with(t, chr(10) || '#')))))
-);
 
 -- Records of gtfs_vc_lines, one per line, run in parallel over the lines. A line without a quote splits on commas; a
 -- line with one is tokenized with gtfs_vc_token_re as the whole text would be. Both give gtfs_vc_parse_records'
@@ -621,7 +616,7 @@ t AS (
   FROM l
 ),
 r AS (
-  SELECT line_no, line, plain, kind,
+  SELECT line_no, line, plain, kind, sq, tk,
     CASE WHEN tk IS NOT NULL
          THEN list_transform(
                 list_transform(tk, lambda t: {'b': t[2:], 'lb': gtfs_vc_ltrim(t[2:]), 'c': starts_with(t, chr(10) || '#')}),
@@ -635,9 +630,19 @@ r AS (
   FROM t
 )
 SELECT line_no AS rec_no, line_no AS csv_row_number, kind, fields,
-  -- only a line longer than 4096 bytes can hold a value longer than 4096 UTF-16 units (gtfs_vc_failure): a code point
-  -- takes at least as many UTF-8 bytes as UTF-16 units
-  CASE WHEN strlen(line) > 4096 THEN gtfs_vc_line_max_len(line) END AS max_len,
+  -- the UTF-16 length of the longest counted value (gtfs_vc_token_counted), the line read as one record; only a line
+  -- longer than 4096 bytes can hold a value longer than 4096 units (gtfs_vc_failure): a code point takes at least as
+  -- many UTF-8 bytes as UTF-16 units. A quoted value counts as its field, an unquoted one is its token's text without
+  -- leading chars <= ' ' (a line without a quote: each text between commas). The fields are reused rather than
+  -- gtfs_vc_token_value written again: every statement that reads the records binds this.
+  CASE WHEN strlen(line) <= 4096 THEN NULL
+       WHEN tk IS NOT NULL
+       THEN list_max(list_transform(tk, lambda t, i: gtfs_vc_utf16_length(
+              CASE WHEN starts_with(t, chr(10) || '#') THEN NULL
+                   WHEN starts_with(gtfs_vc_ltrim(t[2:]), '"') THEN fields[i] ELSE gtfs_vc_ltrim(t[2:]) END)))
+       WHEN sq THEN list_max(list_transform(fields, lambda f: gtfs_vc_utf16_length(f)))
+       ELSE list_max(list_transform(string_split(line, ','), lambda f: gtfs_vc_utf16_length(gtfs_vc_ltrim(f)))) END
+    AS max_len,
   plain
 FROM r;
 
@@ -670,9 +675,7 @@ tok2 AS (
 ),
 tok3 AS (
   SELECT rec_no, tok_no, line_end, is_comment, body, starts_with(lb, '"') AND NOT is_comment AS quoted,
-    gtfs_vc_token_value(body, lb, is_comment) AS value,
-    -- only a token longer than 4096 bytes can count more than 4096 UTF-16 units (gtfs_vc_line_records)
-    CASE WHEN strlen(body) > 4096 THEN gtfs_vc_utf16_length(gtfs_vc_token_counted(body, lb, is_comment)) END AS len
+    gtfs_vc_token_value(body, lb, is_comment) AS value, lb
   FROM tok2
 ),
 slow AS (
@@ -681,7 +684,12 @@ slow AS (
          WHEN count(*) = 1 AND NOT bool_or(quoted) AND max(body) = '' THEN 'empty'
          WHEN count(*) = 1 AND NOT bool_or(quoted) AND gtfs_vc_trim(max(body)) = '' THEN 'ws'
          ELSE 'row' END AS kind,
-    list(value ORDER BY tok_no) AS fields, max(len) AS max_len
+    list(value ORDER BY tok_no) AS fields,
+    -- gtfs_vc_token_counted from the value (as gtfs_vc_line_records); only a token longer than 4096 bytes can count
+    -- more than 4096 UTF-16 units
+    max(CASE WHEN strlen(body) > 4096
+             THEN gtfs_vc_utf16_length(CASE WHEN is_comment THEN NULL WHEN quoted THEN value ELSE lb END) END)
+      AS max_len
   FROM tok3 GROUP BY rec_no
 )
 SELECT rec_no, csv_row_number, kind, fields, max_len, false AS plain
@@ -881,7 +889,7 @@ CREATE OR REPLACE MACRO gtfs_vc_int_ascii(s) AS (
 );
 CREATE OR REPLACE MACRO gtfs_vc_int(s) AS (
   CASE WHEN regexp_full_match(s, '[+-]?[0-9]+') THEN TRY_CAST(s AS INTEGER)
-       WHEN strlen(s) > length(s) THEN gtfs_vc_int_ascii(gtfs_vc_ascii_digits(s)) END
+       WHEN strlen(s) > length(s) THEN list_transform([gtfs_vc_ascii_digits(s)], lambda a: gtfs_vc_int_ascii(a))[1] END
 );
 -- FloatingDecimal.parseHexString, the hexadecimal form Double.parseDouble reads (HEX_FLOAT_PATTERN):
 -- [+-]0x<hex digits, one optional '.'>p[+-]<decimal binary exponent>[fFdD], the suffix ignored.
@@ -899,38 +907,34 @@ CREATE OR REPLACE MACRO gtfs_vc_hex_double_keep(m, l, sticky, lead, k) AS (
                                          AND (sticky OR ((m >> (l - k)) & 1) = 1)) THEN 1 ELSE 0 END)::DOUBLE
             * pow(2.0, lead - k + 1) END
 );
--- The magnitude of hex digits d (the first one not 0) times 2^e: the first 15 digits as an integer m of l bits (60 at
--- most, room for the 53 kept and the round bit), and whether a later digit is not 0 (sticky). The leading bit is
--- 2^lead; a normal double keeps 53 bits, a subnormal the bits down to 2^-1074. The parts are computed once, in a
--- struct read by a lambda: a macro repeats its arguments' text at each use.
-CREATE OR REPLACE MACRO gtfs_vc_hex_double_round(d, e) AS (
-  list_transform([{'m': ('0x' || left(d, 15))::BIGINT,
-                   'l': 4 * (least(length(d), 15) - 1) + CASE WHEN d[1] = '1' THEN 1 WHEN d[1] IN ('2', '3') THEN 2
-                                                              WHEN d[1] IN ('4', '5', '6', '7') THEN 3 ELSE 4 END,
-                   'sticky': rtrim(substr(d, 16), '0') <> '',
-                   'lead': e + 4 * (length(d) - 1) + CASE WHEN d[1] = '1' THEN 0 WHEN d[1] IN ('2', '3') THEN 1
-                                                          WHEN d[1] IN ('4', '5', '6', '7') THEN 2 ELSE 3 END}],
-    lambda v: gtfs_vc_hex_double_keep(v.m, v.l, v.sticky, v.lead,
-                                      CASE WHEN v.lead >= -1022 THEN 53 ELSE v.lead + 1075 END))[1]
+-- Leading zero bits of the first hex digit d[1] (not 0).
+CREATE OR REPLACE MACRO gtfs_vc_hex_double_lz(d) AS (
+  CASE WHEN d[1] = '1' THEN 3 WHEN d[1] IN ('2', '3') THEN 2 WHEN d[1] IN ('4', '5', '6', '7') THEN 1 ELSE 0 END
 );
--- Significant digits d, nf fraction digits, the exponent's sign and digits ed (leading zeros stripped). No digits give
--- zero; an exponent beyond int range (Integer.parseInt fails) infinity or zero.
-CREATE OR REPLACE MACRO gtfs_vc_hex_double_mag(d, nf, eneg, ed) AS (
-  CASE WHEN d = '' THEN 0.0::DOUBLE
-       WHEN length(ed) > 10 OR TRY_CAST(ed AS BIGINT) > 2147483647
-       THEN CASE WHEN eneg THEN 0.0::DOUBLE ELSE 'Infinity'::DOUBLE END
-       ELSE gtfs_vc_hex_double_round(d, (CASE WHEN eneg THEN -1 ELSE 1 END)
-                                        * coalesce(TRY_CAST(nullif(ed, '') AS BIGINT), 0) - 4 * nf) END
-);
-CREATE OR REPLACE MACRO gtfs_vc_hex_double_parts(p) AS (
-  (CASE WHEN p.sgn = '-' THEN -1.0 ELSE 1.0 END)::DOUBLE
-  * gtfs_vc_hex_double_mag(ltrim(p.ip || p.fp, '0'), length(p.fp), p.esgn = '-', ltrim(p.ed, '0'))
-);
+-- The significant hex digits (leading zeros stripped) of a match p of gtfs_vc_hex_double's pattern.
+CREATE OR REPLACE MACRO gtfs_vc_hex_double_d(p) AS (ltrim(p.ip || p.fp, '0'));
 -- Its value, rounded to nearest even as Java does, from a text that matches gtfs_vc_hex_double_re(): the sign times the
--- significant hex digits (leading zeros stripped) times 2 to the exponent less 4 per fraction digit.
+-- significant digits d times 2 to the exponent less 4 per fraction digit. No digits give zero; an exponent beyond int
+-- range (Integer.parseInt fails) infinity or zero. Else the first 15 digits are an integer m of l bits (60 at most,
+-- room for the 53 kept and the round bit), sticky says whether a later digit is not 0, the leading bit is 2^lead; a
+-- normal double keeps 53 bits, a subnormal the bits down to 2^-1074 (lead + 1075). The parts are computed once, in
+-- structs read by lambdas: a macro repeats its arguments' text at each use, and every use binds all of it.
 CREATE OR REPLACE MACRO gtfs_vc_hex_double(s) AS (
   list_transform([regexp_extract(s, '^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?)([0-9]+)',
-                                 ['sgn', 'ip', 'fp', 'esgn', 'ed'])], lambda p: gtfs_vc_hex_double_parts(p))[1]
+                                 ['sgn', 'ip', 'fp', 'esgn', 'ed'])],
+    lambda p: (CASE WHEN p.sgn = '-' THEN -1.0 ELSE 1.0 END)::DOUBLE
+      * CASE WHEN gtfs_vc_hex_double_d(p) = '' THEN 0.0::DOUBLE
+             WHEN length(ltrim(p.ed, '0')) > 10 OR TRY_CAST(p.ed AS BIGINT) > 2147483647
+             THEN CASE WHEN p.esgn = '-' THEN 0.0::DOUBLE ELSE 'Infinity'::DOUBLE END
+             ELSE list_transform([{'m': ('0x' || left(gtfs_vc_hex_double_d(p), 15))::BIGINT,
+                                   'l': 4 * least(length(gtfs_vc_hex_double_d(p)), 15)
+                                        - gtfs_vc_hex_double_lz(gtfs_vc_hex_double_d(p)),
+                                   'sticky': rtrim(substr(gtfs_vc_hex_double_d(p), 16), '0') <> '',
+                                   'lead': (CASE WHEN p.esgn = '-' THEN -1 ELSE 1 END) * TRY_CAST(p.ed AS BIGINT)
+                                           - 4 * length(p.fp) + 4 * length(gtfs_vc_hex_double_d(p)) - 1
+                                           - gtfs_vc_hex_double_lz(gtfs_vc_hex_double_d(p))}],
+                    lambda v: gtfs_vc_hex_double_keep(v.m, v.l, v.sticky, v.lead, least(53, v.lead + 1075)))[1]
+        END)[1]
 );
 -- Double.parseDouble: trims chars <= ' ', decimal with optional exponent and f/F/d/D suffix, NaN, Infinity, or the
 -- hexadecimal form (gtfs_vc_hex_double).
@@ -953,13 +957,20 @@ CREATE OR REPLACE MACRO gtfs_vc_color_ascii(s) AS (
        THEN (CASE WHEN starts_with(s, '-') THEN -1 ELSE 1 END) * ('0x' || upper(ltrim(s, '+-')))::INTEGER END
 );
 CREATE OR REPLACE MACRO gtfs_vc_color(s) AS (
-  gtfs_vc_color_ascii(CASE WHEN strlen(s) > length(s) THEN gtfs_vc_ascii_digits(s) ELSE s END)
+  CASE WHEN strlen(s) = length(s) THEN gtfs_vc_color_ascii(s)
+       ELSE list_transform([gtfs_vc_ascii_digits(s)], lambda a: gtfs_vc_color_ascii(a))[1] END
 );
--- GtfsDate.fromString: 8 chars, Integer.parseInt (gtfs_vc_int) of yyyy, mm and dd, then a real date (LocalDate.of).
+-- GtfsDate.fromString: 8 chars, Integer.parseInt of yyyy, mm and dd, then a real date (LocalDate.of). Other digits
+-- than ASCII ones are read as gtfs_vc_int reads them, the text translated once (gtfs_vc_ascii_digits): one copy of
+-- the digit table instead of six in each use.
+CREATE OR REPLACE MACRO gtfs_vc_date_ascii(s) AS (
+  CASE WHEN gtfs_vc_int_ascii(s[1:4]) IS NOT NULL
+         AND gtfs_vc_int_ascii(s[5:6]) BETWEEN 1 AND 12 AND gtfs_vc_int_ascii(s[7:8]) BETWEEN 1 AND 31
+       THEN TRY(make_date(gtfs_vc_int_ascii(s[1:4]), gtfs_vc_int_ascii(s[5:6]), gtfs_vc_int_ascii(s[7:8]))) END
+);
 CREATE OR REPLACE MACRO gtfs_vc_date(s) AS (
-  CASE WHEN length(s) = 8 AND gtfs_vc_int(s[1:4]) IS NOT NULL
-         AND gtfs_vc_int(s[5:6]) BETWEEN 1 AND 12 AND gtfs_vc_int(s[7:8]) BETWEEN 1 AND 31
-       THEN TRY(make_date(gtfs_vc_int(s[1:4]), gtfs_vc_int(s[5:6]), gtfs_vc_int(s[7:8]))) END
+  CASE WHEN strlen(s) = 8 AND length(s) = 8 THEN gtfs_vc_date_ascii(s)
+       WHEN length(s) = 8 THEN list_transform([gtfs_vc_ascii_digits(s)], lambda a: gtfs_vc_date_ascii(a))[1] END
 );
 -- ZoneOffset.of(text): +h, +hh, +hh:mm, +hhmm, +hh:mm:ss, +hhmmss, at most 18:00:00.
 CREATE OR REPLACE MACRO gtfs_vc_offset_ok(s) AS (
