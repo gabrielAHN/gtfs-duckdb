@@ -68,6 +68,28 @@ SELECT * FROM gtfs_validate_sql('.', '24/11/2026');
 ----
 gtfs_validate_sql: the date must be YYYY-MM-DD, got 24/11/2026
 
+# The date must be a real day (proleptic Gregorian, as DuckDB's DATE).
+
+statement error
+SELECT * FROM gtfs_validate_sql('.', '2026-02-30');
+----
+gtfs_validate_sql: the date must be YYYY-MM-DD, got 2026-02-30
+
+statement error
+SELECT * FROM gtfs_validate_sql('.', '1900-02-29');
+----
+gtfs_validate_sql: the date must be YYYY-MM-DD, got 1900-02-29
+
+statement error
+SELECT * FROM gtfs_validate_sql('.', '2026-13-01');
+----
+gtfs_validate_sql: the date must be YYYY-MM-DD, got 2026-13-01
+
+query I
+SELECT count(*) > 0 FROM gtfs_validate_sql('.', '2000-02-29') WHERE section = 'begin' AND contains(sql, 'DATE ''2000-02-29''');
+----
+true
+
 statement error
 SELECT * FROM gtfs_validate_sql('feed[1]');
 ----
@@ -84,3 +106,8 @@ statement error
 PRAGMA gtfs_validate('/nonexistent/gtfs-validate-sql');
 ----
 gtfs_validate: /nonexistent/gtfs-validate-sql is not a directory
+
+statement error
+PRAGMA gtfs_validate('.', '2026-02-30');
+----
+gtfs_validate: the date must be YYYY-MM-DD, got 2026-02-30

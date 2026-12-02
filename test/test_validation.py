@@ -294,13 +294,23 @@ class PipelineTest(unittest.TestCase):
     def test_working_tables_are_emptied(self):
         tables = ["gtfs_vc_text", "gtfs_vc_lines", "gtfs_vc_records", "gtfs_vc_header", "gtfs_vc_state", "gtfs_vc_pos"]
         tables += [f"gtfs_vc_wide_{t}" for t in harness.FILES]
-        tables += ["gtfs_vc_notices", "gtfs_vc_rule_notices"]
+        tables += ["gtfs_vc_notices", "gtfs_vc_rule_notices", "gtfs_vc_fail"]
         sql = " UNION ALL ".join(f"SELECT '{t}' AS t, count(*) AS n FROM {t}" for t in tables)
+        # stops-distance, and a feed whose last loaded file (calendar_dates.txt) fails CSV parsing, so its
+        # csv_parsing_failed row is the last one gtfs_vc_fail holds.
         with tempfile.TemporaryDirectory() as tmp:
-            feed = harness.materialize("stops-distance", Path(tmp) / "feed")
-            out = harness.run(feed, queries={"left": sql})
-        self.assertTrue(out["notices"])
-        self.assertEqual({r["t"]: r["n"] for r in out["left"]}, {t: 0 for t in tables})
+            feeds = [harness.materialize("stops-distance", Path(tmp) / "feed")]
+            failed = harness.materialize("base", Path(tmp) / "failed")
+            text = "service_id,date,exception_type\nX" + "x" * 5000 + ",20260101,1\n"
+            (failed / "calendar_dates.txt").write_text(text)
+            feeds.append(failed)
+            for feed in feeds:
+                with self.subTest(feed=feed.name):
+                    out = harness.run(feed, queries={"left": sql})
+                    self.assertTrue(out["notices"])
+                    self.assertEqual({r["t"]: r["n"] for r in out["left"]}, {t: 0 for t in tables})
+                    if feed is failed:
+                        self.assertIn("csv_parsing_failed", {r["code"] for r in out["notices"]})
 
     def test_finish_runs_every_rule_macro_of_every_group(self):
         # validate_finish.sql runs the rule macros one statement at a time (see its header), listed under a comment

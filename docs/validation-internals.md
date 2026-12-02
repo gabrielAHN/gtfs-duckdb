@@ -16,7 +16,9 @@ Not ported, because they read other files: everything about `agency.txt`, `feed_
 `transfers.txt`, `levels.txt`, `translations.txt`, `attributions.txt`, fares, GTFS-Flex (`locations.geojson`,
 `location_groups.txt`, `booking_rules.txt`) and `licenses.txt`; foreign keys into those files; and
 `RouteAgencyIdValidator` (`routes.agency_id` required or recommended depending on the agency count). The port behaves
-as if those files were valid and `frequencies.txt` were absent.
+as if those files were valid and `frequencies.txt` were absent. `DateTripsValidator`
+(`trip_coverage_not_active_for_next7_days`) is not ported either: it counts trips with `frequencies.txt` and judges
+the whole feed's service coverage.
 
 ## Sections and ownership
 

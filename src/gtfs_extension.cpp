@@ -197,6 +197,8 @@ static const GtfsValidatedFile GTFS_VALIDATED_FILES[] = {
     {"stop_times", true}, {"shapes", false},   {"calendar", false}, {"calendar_dates", false},
 };
 
+// YYYY-MM-DD naming a real day of the proleptic Gregorian calendar (DuckDB's DATE), so '2026-02-30' is refused here
+// rather than when the begin statement casts it.
 static bool IsIsoDate(const string &text) {
 	if (text.size() != 10 || text[4] != '-' || text[7] != '-') {
 		return false;
@@ -206,7 +208,15 @@ static bool IsIsoDate(const string &text) {
 			return false;
 		}
 	}
-	return true;
+	int year = (text[0] - '0') * 1000 + (text[1] - '0') * 100 + (text[2] - '0') * 10 + (text[3] - '0');
+	int month = (text[5] - '0') * 10 + (text[6] - '0');
+	int day = (text[8] - '0') * 10 + (text[9] - '0');
+	static const int DAYS_IN_MONTH[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	if (month < 1 || month > 12 || day < 1) {
+		return false;
+	}
+	bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+	return day <= DAYS_IN_MONTH[month - 1] + (month == 2 && leap ? 1 : 0);
 }
 
 // One section of the statements PRAGMA gtfs_validate runs: its kind (schema, begin, load, missing or finish), the file

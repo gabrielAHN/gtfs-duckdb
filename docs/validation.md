@@ -197,8 +197,16 @@ makes its whole file unparsable, and the rules that need that file are then skip
 Other files and the rules that need them: `agency.txt`, `feed_info.txt`, `frequencies.txt`, `transfers.txt`,
 `levels.txt`, `translations.txt`, `attributions.txt`, `licenses.txt`, fares (v1 and v2) and GTFS-Flex
 (`locations.geojson`, `location_groups.txt`, `booking_rules.txt`). References into those files (a route's
-`agency_id`, a stop's `level_id`) are not checked, and rules that read them run as if those files were valid and
-`frequencies.txt` absent. A feed the official validator flags only for these files passes here.
+`agency_id`, a stop's `level_id`) are not checked. Rules of the 8 files that also look at one of those files run as
+if it were valid, or, for `frequencies.txt`, absent. A feed the official validator flags only for these files passes
+here.
+
+A rule that needs `frequencies.txt` to compute its result is not ported, even though it reads the 8 files too:
+`trip_coverage_not_active_for_next7_days` (Java `DateTripsValidator`, a WARNING with no file field: the span of dates
+with most of the feed's trips starts after the validation date or ends less than 7 days after it). It counts the trips
+of each service date from `calendar.txt`, `calendar_dates.txt`, `trips.txt` and `frequencies.txt` and judges the
+coverage of the whole feed, which is out of scope here. The official validator reports it on ordinary feeds without
+`frequencies.txt` too, so its report can have this warning where ours has none.
 
 ## Known differences
 

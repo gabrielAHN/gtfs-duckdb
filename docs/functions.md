@@ -24,6 +24,14 @@ PRAGMA gtfs_validate('feed', '2026-11-24');
 SELECT code, filename, csv_row_number, notice FROM gtfs_validation_notices WHERE severity = 'ERROR';
 ```
 
+### gtfs_validate_sql(directory[, date])
+
+Returns the statements `PRAGMA gtfs_validate(directory, date)` runs, one row each, without running them: `step` (BIGINT, the order to run them in), `section` (`schema`, `begin`, `load`, `missing` or `finish`), `file` (the file a `load` or `missing` statement reads or records, NULL otherwise) and `sql` (one statement, ending with `;`). It checks its arguments as the PRAGMA does, with the same errors. Run the statements in `step` order in one connection, each as its own query: the last one returns the PRAGMA's summary and `gtfs_validation_notices` holds the same notices. On DuckDB v2.0 this frees the working tables between statements, which the PRAGMA cannot; see [validation.md](validation.md#running-the-statements-one-by-one).
+
+```sql
+SELECT step, section, file, sql FROM gtfs_validate_sql('feed', '2026-11-24') ORDER BY step;
+```
+
 ### gtfs_validation_rules()
 
 Lists every rule `gtfs_validate` checks: `code`, `severity`, `notice_fields` and `notice_field_types`, `reachable` (false for the rules that cannot fire on these 8 files) and a `summary`.

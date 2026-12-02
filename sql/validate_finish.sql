@@ -79,4 +79,5 @@ DELETE FROM gtfs_vc_header;
 DELETE FROM gtfs_vc_state;
 DELETE FROM gtfs_vc_pos;
 DELETE FROM gtfs_vc_notices;
+DELETE FROM gtfs_vc_fail;
 SELECT * FROM gtfs_validation_summary();

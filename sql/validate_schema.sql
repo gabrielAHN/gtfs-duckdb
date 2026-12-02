@@ -143,6 +143,9 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_records (
 -- found an error in the header.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_header (column_name VARCHAR, column_index INTEGER);
 CREATE OR REPLACE TEMP TABLE gtfs_vc_state (has_header BOOLEAN, header_n INTEGER, header_ok BOOLEAN, fail_rec BIGINT);
+-- The file's TextParsingException (gtfs_vc_failure), replaced by each load; created here so that validate_finish.sql
+-- can empty it even when no file was loaded.
+CREATE OR REPLACE TEMP TABLE gtfs_vc_fail (rec_no BIGINT, at_header BOOLEAN, notice JSON);
 -- pos[i]: the 1-based header position of the file's i-th schema column (gtfs_vc_schema().col_ord), NULL if absent.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_pos (pos INTEGER[]);
 -- gtfs_vc_wide_<table>: the file's data rows, one column per schema column (see gtfs_vc_wide_build_<table> in
