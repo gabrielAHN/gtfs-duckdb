@@ -461,22 +461,32 @@ def strip(rows):
 
 
 def _feed_dir(arg, tmp):
-    """A feed dir as it is, or a zip's root GTFS files extracted into tmp (what the official validator reads).
+    """A feed dir as it is, or a zip's root GTFS files extracted into tmp, as the official validator picks them.
 
+    GtfsZipFileInput lists the entries whose name has no "/" (GtfsZipFileInput.java l.61-65), and GtfsFeedLoader
+    matches each to a GTFS file by its lower-cased name (GtfsFeedLoader.java l.131-132): `Stops.txt` or `STOPS.TXT` is
+    read as stops.txt, and of two names that differ only in case the first in the zip wins (the other is an
+    unknown_file). They are written here under the lower-case name, which this port reads.
     A zip with GTFS file names in a subfolder is refused: the official validator does not read those files (it reports
-    invalid_input_files_in_subfolder), and this port only reads a directory's own files.
+    invalid_input_files_in_subfolder), and this port only reads a directory's own files. That includes a zip whose
+    files sit in a folder named like the zip (`feed.zip` holding `feed/stops.txt`): GtfsZipFileInput strips that folder
+    from the names it lists (l.50-58), but reads each file by the stripped name, which is not the entry's, and reports
+    csv_parsing_failed for every file.
     """
     p = Path(arg)
     if p.is_dir():
         return p
     with zipfile.ZipFile(p) as z:
         files = [info for info in z.infolist() if not info.is_dir()]
-        nested = sorted(i.filename for i in files if "/" in i.filename and Path(i.filename).name in GTFS_FILENAMES)
+        nested = sorted(
+            i.filename for i in files if "/" in i.filename and Path(i.filename).name.lower() in GTFS_FILENAMES
+        )
         if nested:
             raise RuntimeError(f"{p} has GTFS files in a subfolder ({', '.join(nested[:5])}); zip them at its root")
         for info in files:
-            if info.filename in GTFS_FILENAMES:
-                (Path(tmp) / info.filename).write_bytes(z.read(info))
+            name = info.filename.lower()
+            if "/" not in info.filename and name in GTFS_FILENAMES and not (Path(tmp) / name).exists():
+                (Path(tmp) / name).write_bytes(z.read(info))
     return Path(tmp)
 
 
