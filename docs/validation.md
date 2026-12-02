@@ -227,11 +227,15 @@ The rules follow the official validator's Java code, but a few cases can still c
 - File names must be lowercase, such as `stops.txt`, as for `gtfs_import`. The official validator also reads
   `Stops.txt`. On a case-insensitive file system, such as macOS's default one, DuckDB finds it too.
 - In the message of `csv_parsing_failed`, the CSV parser the official validator uses (univocity) drops NUL characters
-  from some quoted values, and for a row of more than 512 columns it can add a note about line separators left over
-  from an earlier value. This port keeps the NUL characters and leaves that note out.
+  from some quoted values; this port keeps them. Univocity's note about line separators shows its whole
+  4096-character buffer, not only the parsed content. Two failures leave that buffer partly filled: a row of more
+  than 512 columns, and a value whose whitespace after the closing quote (`"…"  x`) runs past the limit. There the
+  official validator's note can show NUL characters or text left over from an earlier value, or appear because of
+  that text alone. This port builds the note from the parsed content only, and leaves it out for a row of more than
+  512 columns.
 - When the 4096-unit limit of `csv_parsing_failed` splits a character above U+FFFF (an emoji counts two UTF-16 units),
-  this port's `parsedContent` leaves that character out. The official validator's holds half of it (a lone
-  surrogate), so its `report.json` is not valid JSON.
+  this port's `parsedContent` and the end of its message leave that character out. The official validator writes half
+  of it (a lone surrogate) in both, so its `report.json` is not valid JSON.
 - When trips follow the same stops and times, `fast_travel_between_consecutive_stops` reports the first trip in Java's
   hash map order. This port reproduces that order, except when a single hash bucket holds 8 or more trips.
 - Java's check for overlapping trips in a block treats services whose first common date is 1 January 1970 as never
