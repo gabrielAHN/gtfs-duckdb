@@ -574,11 +574,24 @@ CREATE OR REPLACE MACRO gtfs_vc_utf16_length(s) AS (
   length(s) + CASE WHEN strlen(s) - length(s) < 3 THEN 0
                    ELSE length(regexp_replace(s, '[^\x{10000}-\x{10FFFF}]', '', 'g')) END
 );
+-- The chars <= ' ' that end the text after a quoted value's closing quote ('"..."abc  '), '' for any other token.
+-- univocity 2.9.0 appends that text up to the delimiter with them (CsvParser.parseQuotedValue: handleUnescapedQuote
+-- calls it again, which prepends the opening quote and runs DefaultCharAppender.appendUntil(ch, input, delimiter,
+-- newLine), a plain append) and drops them only from the finished value, so they count toward maxCharsPerColumn.
+CREATE OR REPLACE MACRO gtfs_vc_quoted_tail(lb) AS (
+  CASE WHEN NOT regexp_matches(lb, '[\x00-\x20]$') THEN ''
+       WHEN gtfs_vc_trim(regexp_extract(lb, '^"((?:[^"]|"")*)"([^,\n]*)$', 2)) = '' THEN ''
+       ELSE regexp_extract(lb, '[\x00-\x20]*$') END
+);
 -- What univocity appends for a token's value, which maxCharsPerColumn (4096) limits: a quoted value as
--- gtfs_vc_token_value gives it; an unquoted one without its leading chars <= ' ' (skipped before the value) but with
--- its trailing ones (DefaultCharAppender.appendIgnoringWhitespace stores them and drops them only at the end).
+-- gtfs_vc_token_value gives it, with the trailing chars <= ' ' of text after its closing quote
+-- (gtfs_vc_quoted_tail); an unquoted one without its leading chars <= ' ' (skipped before the value) but with its
+-- trailing ones (DefaultCharAppender.appendIgnoringWhitespace stores them and drops them only at the end). Its UTF-16
+-- length is over 4096 exactly when univocity fails on the value (gtfs_vc_failure: a quoted value with text after
+-- its closing quote can fail before the last char, but it appends as many chars in all).
 CREATE OR REPLACE MACRO gtfs_vc_token_counted(body, lb, is_comment) AS (
-  CASE WHEN is_comment THEN NULL WHEN NOT starts_with(lb, '"') THEN lb ELSE gtfs_vc_token_value(body, lb, false) END
+  CASE WHEN is_comment THEN NULL WHEN NOT starts_with(lb, '"') THEN lb
+       ELSE gtfs_vc_token_value(body, lb, false) || gtfs_vc_quoted_tail(lb) END
 );
 
 -- Records of gtfs_vc_lines, one per line, run in parallel over the lines. A line without a quote splits on commas; a
@@ -632,14 +645,15 @@ r AS (
 SELECT line_no AS rec_no, line_no AS csv_row_number, kind, fields,
   -- the UTF-16 length of the longest counted value (gtfs_vc_token_counted), the line read as one record; only a line
   -- longer than 4096 bytes can hold a value longer than 4096 units (gtfs_vc_failure): a code point takes at least as
-  -- many UTF-8 bytes as UTF-16 units. A quoted value counts as its field, an unquoted one is its token's text without
-  -- leading chars <= ' ' (a line without a quote: each text between commas). The fields are reused rather than
-  -- gtfs_vc_token_value written again: every statement that reads the records binds this.
+  -- many UTF-8 bytes as UTF-16 units. A quoted value counts as its field and gtfs_vc_quoted_tail, an unquoted one is
+  -- its token's text without leading chars <= ' ' (a line without a quote: each text between commas). The fields are
+  -- reused rather than gtfs_vc_token_value written again: every statement that reads the records binds this.
   CASE WHEN strlen(line) <= 4096 THEN NULL
        WHEN tk IS NOT NULL
        THEN list_max(list_transform(tk, lambda t, i: gtfs_vc_utf16_length(
               CASE WHEN starts_with(t, chr(10) || '#') THEN NULL
-                   WHEN starts_with(gtfs_vc_ltrim(t[2:]), '"') THEN fields[i] ELSE gtfs_vc_ltrim(t[2:]) END)))
+                   WHEN starts_with(gtfs_vc_ltrim(t[2:]), '"') THEN fields[i] || gtfs_vc_quoted_tail(gtfs_vc_ltrim(t[2:]))
+                   ELSE gtfs_vc_ltrim(t[2:]) END)))
        WHEN sq THEN list_max(list_transform(fields, lambda f: gtfs_vc_utf16_length(f)))
        ELSE list_max(list_transform(string_split(line, ','), lambda f: gtfs_vc_utf16_length(gtfs_vc_ltrim(f)))) END
     AS max_len,
@@ -688,7 +702,8 @@ slow AS (
     -- gtfs_vc_token_counted from the value (as gtfs_vc_line_records); only a token longer than 4096 bytes can count
     -- more than 4096 UTF-16 units
     max(CASE WHEN strlen(body) > 4096
-             THEN gtfs_vc_utf16_length(CASE WHEN is_comment THEN NULL WHEN quoted THEN value ELSE lb END) END)
+             THEN gtfs_vc_utf16_length(CASE WHEN is_comment THEN NULL WHEN quoted THEN value || gtfs_vc_quoted_tail(lb)
+                                            ELSE lb END) END)
       AS max_len
   FROM tok3 GROUP BY rec_no
 )
@@ -716,10 +731,11 @@ FROM gtfs_vc_text WHERE header_rec IS NOT NULL;
 
 -- univocity TextParsingException (csv_parsing_failed): the first record with a value longer than maxCharsPerColumn
 -- (4096 UTF-16 units, counted as gtfs_vc_token_counted) or more than maxColumns (512) values. Positions are recomputed
--- from the text with offsets (only when such a record exists): charIndex is the UTF-16 offset after the first unit past
--- 4096 (or after the terminator of the 513th value), lineIndex the line feeds before it, record the data records
--- before it. parsedContent is the first 4096 units; where the limit splits a code point above U+FFFF, Java's
--- report.json holds half of it and is not valid JSON, and this one leaves the code point out.
+-- from the text with offsets (only when such a record exists): charIndex is the UTF-16 offset after the char that did
+-- not fit (or after the terminator of the 513th value), lineIndex the line feeds read up to there, record the data
+-- records before it. parsedContent is what was appended, at most 4096 units (see c2 below for a quoted value with
+-- text after its closing quote); where the limit splits a code point above U+FFFF, Java's report.json holds half of it
+-- and is not valid JSON, and this one leaves the code point out.
 
 -- ArgumentUtils.displayLineSeparators(text, true): each CR or LF becomes [cr] or [lf] followed by the character itself;
 -- a CR LF or LF CR pair becomes [crlf] or [lfcr] followed by the pair.
@@ -771,33 +787,81 @@ e AS (
 hr AS (SELECT rec_no, names FROM gtfs_vc_header_record()),
 c AS (
   SELECT e.rec_no, e.is_long, e.long_pos, rt.tok, rt.body_start, rt.value_start, rt.quoted, rt.counted,
-    CASE WHEN e.is_long THEN gtfs_vc_utf16_left(rt.counted, 4096) ELSE '' END AS parsed,
+    -- a long quoted value with text after its closing quote: the text between the quotes and the text after
+    CASE WHEN e.is_long AND rt.quoted
+          AND gtfs_vc_trim(regexp_extract(gtfs_vc_ltrim(rt.tok[2:]), '^"((?:[^"]|"")*)"([^,\n]*)$', 2)) <> ''
+         THEN regexp_extract(gtfs_vc_ltrim(rt.tok[2:]), '^"((?:[^"]|"")*)"([^,\n]*)$', ['inner', 'after']) END AS aq,
     (SELECT count(*) FROM gtfs_vc_records r, hr
      WHERE r.kind = 'row' AND r.rec_no > hr.rec_no AND r.rec_no < e.rec_no) AS record,
     e.rec_no = (SELECT rec_no FROM hr) AS at_header
   FROM e JOIN rt ON rt.col_no = e.tok_col
 ),
--- charIndex counts the UTF-16 units read: the text before the value, the 4096 units appended (a quote inside a quoted
--- value was read as two), then the char that did not fit (two for a quote). Else the 513th value and its terminator.
-d AS (
+-- For '"' inner '"' after, univocity 2.9.0 (CsvParser.parseQuotedValue, handleUnescapedQuote with STOP_AT_DELIMITER,
+-- DefaultCharAppender) appends to its 4096-char array, in order: inner (a "" read as one "), then, once it has read
+-- the first char after the closing quote that is not whitespace (t1), the closing quote, the whitespace before t1
+-- (one arraycopy of whitespaceAppender) and t1; it then prepends the opening quote (an arraycopy) and appends the rest
+-- of after up to the delimiter. I is inner's UTF-16 length, w the whitespace before t1. The first step that does not
+-- fit (phase):
+--   value    I > 4096: a char of inner, as in a value without text after its quote;
+--   quote    I = 4096, or I + w + 2 = 4097: the closing quote or t1 (append(char) sets index to 4097 first);
+--   ws_copy  w > 0 and I + 1 + w > 4096: the whitespace's arraycopy, which throws before copying anything;
+--   prepend  I + w + 2 = 4096: the opening quote's arraycopy;
+--   text     else: a char of after, with the opening quote in front.
+-- AbstractParser.handleException: an append(char) leaves index at 4097 > 4096 chars, giving 'Length of parsed input
+-- (4097)' and the whole array as parsedContent; an arraycopy leaves index as it was, so the message is the JVM's
+-- and parsedContent the index chars before it.
+c2 AS (
   SELECT c.*,
-    CASE WHEN is_long
-         THEN gtfs_vc_utf16_length(left(t.text, value_start)) + 4096
+    CASE WHEN aq IS NULL OR i_units > 4096 THEN 'value' WHEN i_units + ws + 2 <= 4095 THEN 'text'
+         WHEN i_units < 4096 AND ws > 0 AND i_units + ws >= 4096 THEN 'ws_copy'
+         WHEN i_units + ws + 2 = 4096 THEN 'prepend' ELSE 'quote' END AS phase,
+    -- what is appended in order, the opening quote left out (it is prepended)
+    CASE WHEN aq IS NULL THEN counted ELSE inner_v || '"' || aq.after END AS seq
+  FROM (SELECT c.*, replace(aq.inner, '""', '"') AS inner_v,
+          gtfs_vc_utf16_length(replace(aq.inner, '""', '"')) AS i_units,
+          length(aq.inner) - length(replace(aq.inner, '""', '"')) AS escapes,
+          length(regexp_extract(aq.after, '^[\x00-\x20]*')) AS ws
+        FROM c) c
+),
+c3 AS (
+  SELECT c2.*,
+    CASE WHEN NOT is_long THEN ''
+         WHEN phase = 'text' THEN gtfs_vc_utf16_left('"' || seq, 4096)
+         WHEN phase = 'ws_copy' THEN gtfs_vc_utf16_left(seq, i_units + 1)
+         ELSE gtfs_vc_utf16_left(seq, 4096) END AS parsed
+  FROM c2
+),
+-- charIndex counts the UTF-16 units read (ParsingContext.currentChar). Phase value: the text before the value, the
+-- 4096 units appended (a quote inside a quoted value was read as two), then the char that did not fit (two for a
+-- quote). Phases quote, ws_copy and prepend: through t1, each "" of inner read as two. Phase text: through the 4097th
+-- char appended, the opening quote included, plus one per "" of inner. Else the 513th value and its terminator.
+-- lineIndex: the line feeds read, the char that did not fit included.
+d AS (
+  SELECT c3.*,
+    CASE WHEN NOT is_long THEN gtfs_vc_utf16_length(left(t.text, body_start + length(tok) - 1)) + 1
+         WHEN phase = 'text' THEN gtfs_vc_utf16_length(left(t.text, value_start)) + 4096 + escapes
+         WHEN phase <> 'value' THEN gtfs_vc_utf16_length(left(t.text, value_start)) + i_units + escapes + ws + 2
+         ELSE gtfs_vc_utf16_length(left(t.text, value_start)) + 4096
               + CASE WHEN quoted THEN length(parsed) - length(replace(parsed, '"', '')) ELSE 0 END
-              + CASE WHEN quoted AND substr(counted, length(parsed) + 1, 1) = '"' THEN 2 ELSE 1 END
-         ELSE gtfs_vc_utf16_length(left(t.text, body_start + length(tok) - 1)) + 1 END AS char_index,
+              + CASE WHEN quoted AND substr(seq, length(parsed) + 1, 1) = '"' THEN 2 ELSE 1 END END AS char_index,
     CASE WHEN is_long THEN long_pos - 1 ELSE 513 END AS column_index,
-    (SELECT length(x) - length(replace(x, chr(10), ''))
-     FROM (SELECT left(t.text, (CASE WHEN c.is_long THEN c.value_start + length(c.parsed)
-                                     ELSE c.body_start + length(c.tok) END)::BIGINT) AS x)) AS line_index
-  FROM c, gtfs_vc_text t
+    CASE WHEN NOT is_long
+         THEN (SELECT length(x) - length(replace(x, chr(10), ''))
+               FROM (SELECT left(t.text, (c3.body_start + length(c3.tok))::BIGINT) AS x))
+         ELSE (SELECT length(x) - length(replace(x, chr(10), '')) FROM (SELECT left(t.text, c3.value_start) AS x))
+              + length(parsed) - length(replace(parsed, chr(10), ''))
+              + (phase = 'value' AND substr(seq, length(parsed) + 1, 1) = chr(10))::INTEGER END AS line_index
+  FROM c3, gtfs_vc_text t
 )
 SELECT rec_no, at_header,
   gtfs_validation_notice(json_object('filename', (SELECT filename FROM gtfs_vc_text), 'charIndex', char_index,
     'columnIndex', column_index, 'lineIndex', line_index, 'parsedContent', parsed,
-    'message', CASE WHEN is_long
-        THEN 'Length of parsed input (4097) exceeds the maximum number of characters defined in your parser settings (4096). '
-        ELSE 'java.lang.ArrayIndexOutOfBoundsException - Index 512 out of bounds for length 512' END
+    'message', CASE WHEN NOT is_long
+        THEN 'java.lang.ArrayIndexOutOfBoundsException - Index 512 out of bounds for length 512'
+        WHEN phase IN ('ws_copy', 'prepend')
+        THEN 'java.lang.ArrayIndexOutOfBoundsException - arraycopy: last destination index '
+          || CASE WHEN phase = 'ws_copy' THEN i_units + 1 + ws ELSE 4097 END || ' out of bounds for char[4096]'
+        ELSE 'Length of parsed input (4097) exceeds the maximum number of characters defined in your parser settings (4096). ' END
       || CASE WHEN is_long AND (contains(parsed, chr(10)) OR contains(parsed, chr(13)))
               THEN chr(10) || 'Identified line separator characters in the parsed content. This may be the cause of '
                 || 'the error. The line separator in your parser settings is set to ''[lf]''. Parsed content: '
@@ -838,7 +902,8 @@ FROM known WHERE level = 'REQUIRED' AND column_name NOT IN (SELECT column_name F
   AND EXISTS (SELECT 1 FROM h);
 
 -- Data rows after the header (CsvFile iterator): whitespace-only lines are skipped except a last one without a line
--- break, which univocity returns as one empty value. Rows from a csv_parsing_failed row on are never read.
+-- break, which univocity returns as one empty value. Rows from gtfs_vc_state.fail_rec on (the row before a
+-- csv_parsing_failed row: the iterator reads one row ahead) are never validated.
 CREATE OR REPLACE MACRO gtfs_vc_data_rows() AS TABLE
 SELECT r.csv_row_number, CASE WHEN r.kind = 'ws' THEN [NULL]::VARCHAR[] ELSE r.fields END AS fields,
   CASE WHEN r.kind = 'ws' OR (len(r.fields) = 1 AND r.fields[1] IS NULL) THEN false

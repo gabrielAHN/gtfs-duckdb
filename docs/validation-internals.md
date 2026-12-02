@@ -124,9 +124,15 @@ so DuckDB spreads it over all threads; a step over the whole text in one row wou
    lines.
    univocity's 4096 is a count of UTF-16 units (`String.length()`; a code point above U+FFFF counts two) of what it
    appends for a value: a quoted value's content, an unquoted value without its leading whitespace but with its
-   trailing whitespace (dropped only after the limit is checked). `max_len` counts the same way
-   (`gtfs_vc_token_counted`, `gtfs_vc_utf16_length`), and only for a line over 4096 bytes: a code point never takes
-   fewer UTF-8 bytes than UTF-16 units, so a shorter line cannot reach the limit.
+   trailing whitespace (dropped only after the limit is checked). A quoted value with text after its closing quote
+   (`"abc"def `) is appended with both quotes and that text, its trailing whitespace included
+   (`gtfs_vc_quoted_tail`). `max_len` counts the same way (`gtfs_vc_token_counted`, `gtfs_vc_utf16_length`), and only
+   for a line over 4096 bytes: a code point never takes fewer UTF-8 bytes than UTF-16 units, so a shorter line cannot
+   reach the limit. For that last shape univocity appends in steps (the content, then the closing quote, the
+   whitespace and the first char after it, then the opening quote in front, then the rest), and the step that does
+   not fit sets `charIndex`, `parsedContent` and, for the two array copies, the message (`gtfs_vc_failure`). The data
+   row before a failing one is not validated either: `CsvFile`'s iterator parses one row ahead
+   (`gtfs_vc_state.fail_rec`).
 3. The header record (found once and kept in `gtfs_vc_text`, parsing only the first line that is neither empty nor a
    comment), its notices and `gtfs_vc_pos` (each schema column's position in the header).
 4. `gtfs_vc_wide_<table>` from `gtfs_vc_wide_build_<table>()`: one row per data row, with `row_length` (NULL when the

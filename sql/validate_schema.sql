@@ -138,9 +138,10 @@ CREATE OR REPLACE TEMP TABLE gtfs_vc_lines (line_no BIGINT, line VARCHAR);
 -- when the line is too short to exceed 4096) and plain (see gtfs_vc_line_records).
 CREATE OR REPLACE TEMP TABLE gtfs_vc_records (
   rec_no BIGINT, csv_row_number BIGINT, kind VARCHAR, fields VARCHAR[], max_len BIGINT, plain BOOLEAN);
--- Its header (CsvHeader) and parse state: has_header unless the file is empty, header_n columns, fail_rec the record
--- of a TextParsingException (csv_parsing_failed), header_ok when neither the parser nor DefaultTableHeaderValidator
--- found an error in the header.
+-- Its header (CsvHeader) and parse state: has_header unless the file is empty, header_n columns, fail_rec the first
+-- record never validated when there is a TextParsingException (csv_parsing_failed): the data row before the failing
+-- record (CsvFile's iterator reads one row ahead), else the failing record; header_ok when neither the parser nor
+-- DefaultTableHeaderValidator found an error in the header.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_header (column_name VARCHAR, column_index INTEGER);
 CREATE OR REPLACE TEMP TABLE gtfs_vc_state (has_header BOOLEAN, header_n INTEGER, header_ok BOOLEAN, fail_rec BIGINT);
 -- The file's TextParsingException (gtfs_vc_failure), replaced by each load; created here so that validate_finish.sql

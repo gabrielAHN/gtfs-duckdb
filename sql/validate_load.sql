@@ -55,7 +55,12 @@ SELECT unnest(names), unnest(range(0, len(names)))::INTEGER FROM gtfs_vc_header_
 WHERE NOT EXISTS (SELECT 1 FROM gtfs_vc_fail WHERE at_header);
 INSERT INTO gtfs_vc_state
 SELECT EXISTS (SELECT 1 FROM gtfs_vc_header_record()), (SELECT count(*) FROM gtfs_vc_header), NULL,
-  (SELECT rec_no FROM gtfs_vc_fail);
+  -- CsvFile's iterator parses the next row before the loader handles the one it returns (CsvFile.java,
+  -- CsvFileIterator.next), so the data row before the failing one is never validated either.
+  (SELECT coalesce((SELECT max(r.rec_no) FROM gtfs_vc_records r
+                    WHERE r.kind = 'row' AND r.rec_no > (SELECT header_rec FROM gtfs_vc_text) AND r.rec_no < f.rec_no),
+                   f.rec_no)
+   FROM gtfs_vc_fail f);
 INSERT INTO gtfs_validation_generic_notices SELECT code, notice FROM gtfs_vc_header_notices({{FILE}});
 UPDATE gtfs_vc_state SET header_ok = has_header AND NOT EXISTS (SELECT 1 FROM gtfs_vc_fail WHERE at_header)
   AND NOT EXISTS (SELECT 1 FROM gtfs_vc_header_notices({{FILE}}) n WHERE n.code <> 'unknown_column');
