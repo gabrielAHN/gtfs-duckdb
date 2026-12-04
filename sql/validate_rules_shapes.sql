@@ -466,7 +466,10 @@ WITH pts AS MATERIALIZED (
 ), local_matches AS (
   SELECT pair_id, grp, min(i) AS i, arg_min(m, {'d': d, 'i': i}) AS m FROM seg_g GROUP BY pair_id, grp
 ), pair_matches AS MATERIALIZED (
-  SELECT pair_id, list(m ORDER BY i) AS cands, count(*) AS cnt, arg_min(m, {'d': m.d, 'i': i}) AS best
+  -- list_sort over {i, m} rather than list(m ORDER BY i): the same list, but an ordered aggregate
+  -- buffers and sorts every group's rows, and in DuckDB-WASM (no spilling) that ran CTA out of 3.5 GB.
+  SELECT pair_id, list_transform(list_sort(list({'i': i, 'm': m})), lambda e: e.m) AS cands, count(*) AS cnt,
+         arg_min(m, {'d': m.d, 'i': i}) AS best
   FROM local_matches GROUP BY pair_id
 ), far_proj AS (
   -- A stop with no segment within maxd: the closest point of the whole shape, as above (the same expressions).
@@ -637,18 +640,19 @@ WITH pts AS MATERIALIZED (
 ), single_fail AS (
   SELECT trip_row, mode, min(k) FILTER (WHERE prev_g > m.g) AS fail_k FROM single_steps GROUP BY trip_row, mode
 ), dp_lists AS (
-  -- Each (trip, mode)'s steps for findBestMatches. The ORDER BY is for speed: list_reduce over the lists as the
-  -- aggregate returns them was ten times slower (CTA: 3.5 s instead of 0.35 s, DuckDB 1.4.3 and 2.0).
+  -- Each (trip, mode)'s steps for findBestMatches, sorted by k for speed: list_reduce over the lists as the
+  -- aggregate returns them was ten times slower (CTA: 3.5 s instead of 0.35 s, DuckDB 1.4.3 and 2.0). Sorted
+  -- with list_sort (k first in the struct, and unique), not an ordered aggregate, for memory (see pair_matches).
   SELECT s.trip_row, s.mode,
          list_prepend(
            {'k': -1::BIGINT, 'cands': []::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)[],
             'assigns': [{'score': 0.0::DOUBLE, 'maxg': 0.0::DOUBLE, 'last': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
                          'far': []::STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[]}],
             'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)},
-           list({'k': s.k::BIGINT, 'cands': s.mcands,
+           list_sort(list({'k': s.k::BIGINT, 'cands': s.mcands,
                  'assigns': []::STRUCT(score DOUBLE, maxg DOUBLE, last STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE),
                                        far STRUCT(k BIGINT, m STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE))[])[],
-                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)} ORDER BY s.k)) AS steps
+                 'fail': NULL::BIGINT, 'fm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE), 'pm': NULL::STRUCT(g DOUBLE, d DOUBLE, i BIGINT, t INTEGER, f DOUBLE)}))) AS steps
   FROM stops_scope s
   JOIN dp_groups dg ON dg.trip_row = s.trip_row AND dg.mode = s.mode AND NOT dg.single
   GROUP BY s.trip_row, s.mode

@@ -121,6 +121,13 @@ stop-to-shape matching ran out of memory on their own too. Each stop_times rule 
 0.6 GiB). On DuckDB v2.0 with GTFS Tools' settings (2 threads, `memory_limit='4096MB'`), the rules section takes 2.2 s
 on that feed and 0.7 s on New York City's.
 
+Run one statement at a time in DuckDB-WASM 1.4.3 (headless Chromium, `SET threads=1`, each file unregistered once its
+`load` statement has run), the Chicago CTA feed (362 MB `stop_times.txt`) validates at `memory_limit='3500MB'` in 32 s,
+with a 3.4 GiB peak for the browser's renderer process, and the Budapest BKK feed (380 MB) at `'3000MB'` in 27 s, with
+a 2.8 GiB peak. CTA used to run out of memory at 3.5 GB in the stop-to-shape matching, which built its lists with
+ordered aggregates (`list(x ORDER BY y)`); those buffer and sort every group's rows, so the rule now sorts each
+finished list with `list_sort` instead. The notices did not change.
+
 For large feeds on DuckDB v2.0, run the statements one by one instead of the PRAGMA (next section).
 
 ## Running the statements one by one
