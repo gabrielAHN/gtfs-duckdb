@@ -1,7 +1,10 @@
 # Validation internals
 
 `PRAGMA gtfs_validate` ports the [MobilityData GTFS validator](https://github.com/MobilityData/gtfs-validator)
-(pinned at commit `f9f4b9e`, the code behind the `8.0.2-SNAPSHOT` CLI jar) to DuckDB SQL. This file is the contract for
+(pinned at release `v9.0.1`, commit `6bc66da`, and its CLI jar) to DuckDB SQL. The rules were ported from commit
+`f9f4b9e` (the `8.0.2-SNAPSHOT` jar); up to `v9.0.1`, the changes within scope are the notice fields `lineEnding` and
+`csvRowNumber`, ported, and the CSV quote and URL checks listed under known differences in
+[validation.md](validation.md#known-differences). This file is the contract for
 everyone changing `sql/validate_*.sql`: the pipeline, the tables, the notice format and how parity is tested.
 User-facing usage is in [validation.md](validation.md).
 
@@ -342,9 +345,10 @@ between `-- BEGIN GENERATED` and `-- END GENERATED`; regenerate it, and the corp
 
     java --add-opens java.base/java.net=ALL-UNNAMED --add-opens java.base/jdk.internal.icu.text=ALL-UNNAMED --add-exports java.base/jdk.internal.icu.lang=ALL-UNNAMED -cp <gtfs-validator cli jar> test/validation/idn/GenIdn.java sql/validate_core.sql test/validation/idn/corpus.tsv
 
-(Java 17; the output is the same bytes on every run). CI's Format Check runs clang-format on `GenIdn.java` too (DuckDB's
-`scripts/format.py`, run by `make format-check`, covers `.java` files under `test/`); formatting it does not change its
-output. `test/validation/idn/corpus.tsv` holds hosts with Java's `IDN.toASCII` result (or `ERROR`) and URLs with
+(Java 17; the output is the same bytes on every run). Use the `8.0.2-SNAPSHOT` jar, whose `UrlValidator` is
+commons-validator 1.6's: the 9.0.1 jar bundles 1.11.0, whose answers differ for some URLs (a known difference). CI's
+Format Check runs clang-format on `GenIdn.java` too (DuckDB's `scripts/format.py`, run by `make format-check`, covers
+`.java` files under `test/`); formatting it does not change its output. `test/validation/idn/corpus.tsv` holds hosts with Java's `IDN.toASCII` result (or `ERROR`) and URLs with
 `UrlValidator`'s answer; `test/test_idn.py` checks the SQL against it on every DuckDB binary, without Java. Keep the
 lambdas shallow: DuckDB 2.0 binds a lambda body more than once, so the steps are chained through macro arguments instead
 of nested lambdas.
@@ -354,7 +358,11 @@ of nested lambdas.
 - Fixtures: `test/validation/feeds/<name>/`. A fixture holds only the files it changes; `harness.materialize` copies
   `feeds/base` first, removes the names listed in an optional `_remove` file, and a `_standalone` file skips the base.
   `expected.json` is the oracle's output, never hand-written: `python3 test/validation/harness.py expect <name>` (needs
-  the jar and Java 17; see the harness docstring). Name fixtures by group: `core-`, `generated-`, `stops-`,
+  the jar and Java 17; see the harness docstring). A fixture that shows a known difference
+  ([validation.md](validation.md#known-differences)) also lists it in expected.json under `known_differences`
+  (`reason`, and the oracle's notices we lack and ours it lacks, as `missing` and `extra`): check the differences by
+  hand, then record them with `harness.py expect <name> --known '<reason>'`; the test requires exactly those, and a
+  later `expect` keeps them. Name fixtures by group: `core-`, `generated-`, `stops-`,
   `stoptimes-`, `routescal-`, `shapes-`. The oracle exports at most 1000 notices per code; keep fixtures small.
 - `python3 -m unittest discover -s test -p 'test_validation.py' -v` runs every fixture on DuckDB 2.0.0 and 1.4.3 and
   compares our notices with expected.json (decimals with a relative tolerance of 1e-6, coordinate pairs such as a

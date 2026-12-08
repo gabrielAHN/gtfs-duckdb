@@ -18,6 +18,7 @@
   {
    "code": "trip_distance_exceeds_shape_distance",
    "notice": {
+    "csvRowNumber": 2,
     "geoDistanceToShape": 11.119510117153549,
     "maxShapeDistanceTraveled": 1000.0,
     "maxTripDistanceTraveled": 1100.0,
@@ -29,6 +30,7 @@
   {
    "code": "trip_distance_exceeds_shape_distance_below_threshold",
    "notice": {
+    "csvRowNumber": 3,
     "geoDistanceToShape": 11.097271097395979,
     "maxShapeDistanceTraveled": 1000.0,
     "maxTripDistanceTraveled": 1100.0,
@@ -48,5 +50,5 @@
    "severity": "INFO"
   }
  ],
- "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
 }

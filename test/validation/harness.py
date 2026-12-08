@@ -8,7 +8,7 @@ Environment:
   GTFS_VALIDATION_DUCKDB_BINS  os.pathsep-separated DuckDB CLIs to test with (default: DUCKDB_BIN, else the two
                                reference CLIs under GTFS_VALIDATION_REF, else `duckdb`)
   GTFS_VALIDATION_REF          optional directory of reference tools: tools/duckdb-2.0.0/duckdb, tools/duckdb-1.4.3/duckdb,
-                               tools/oracle/jar/gtfs-validator-8.0.2-SNAPSHOT-cli.jar and an oracle-cache/ directory
+                               tools/oracle/jar/gtfs-validator-9.0.1-cli.jar and an oracle-cache/ directory
   GTFS_EXTENSION               run the real extension PRAGMA instead of the emulation
   GTFS_VALIDATION_FIXTURES     glob over fixture names to run (default *)
   GTFS_VALIDATOR_JAR / GTFS_VALIDATOR_JAVA   the MobilityData oracle and a Java 17 binary (default `java`); only
@@ -17,7 +17,8 @@ Environment:
 
 CLI:
   python3 test/validation/harness.py run <feed dir> [--date D] [--bin B]        our notices, summarized
-  python3 test/validation/harness.py expect <fixture> [...]                     write <fixture>/expected.json from the oracle
+  python3 test/validation/harness.py expect <fixture> [...] [--known REASON]    write <fixture>/expected.json from the oracle
+                                   (--known records the fixture's current differences: see known_differences())
   python3 test/validation/harness.py diff <feed dir|zip> [--date D] [--bin B]   ours vs oracle (in-scope notices)
 """
 
@@ -39,6 +40,9 @@ SQL = REPO / "sql"
 FEEDS = Path(__file__).resolve().parent / "feeds"
 REF = Path(os.environ["GTFS_VALIDATION_REF"]).expanduser() if os.environ.get("GTFS_VALIDATION_REF") else None
 DEFAULT_DATE = "2026-11-24"
+# The official validator release the fixtures' expected.json files come from (MobilityData/gtfs-validator v9.0.1).
+ORACLE_JAR = "gtfs-validator-9.0.1-cli.jar"
+ORACLE = "gtfs-validator 9.0.1 (6bc66da)"
 
 # The validated files, in the order PRAGMA gtfs_validate loads them, and GtfsTableDescriptor.isRequired().
 FILES = ["stops", "pathways", "routes", "trips", "stop_times", "shapes", "calendar", "calendar_dates"]
@@ -283,7 +287,7 @@ def oracle_report(feed, date=DEFAULT_DATE):
     """MobilityData report.json for a feed dir or zip, cached by content."""
     jar = os.environ.get("GTFS_VALIDATOR_JAR")
     if not jar and REF:
-        jar = str(REF / "tools/oracle/jar/gtfs-validator-8.0.2-SNAPSHOT-cli.jar")
+        jar = str(REF / "tools/oracle/jar" / ORACLE_JAR)
     if not jar:
         raise RuntimeError("set GTFS_VALIDATOR_JAR or GTFS_VALIDATION_REF to run the official validator")
     java = os.environ.get("GTFS_VALIDATOR_JAVA", "java")
@@ -442,6 +446,16 @@ def compare(ours, theirs):
     return missing, extra
 
 
+def known_differences(missing, extra, known):
+    """Checks a fixture's differences against its expected.json known_differences ({reason, missing, extra}: the
+    oracle notices this port is known to lack, and the notices it is known to add; docs/validation.md, Known
+    differences). Returns (missing, extra) left over: differences not listed, and listed ones that did not occur
+    (stale) — both must be empty, so a known difference is still checked notice by notice."""
+    stale_missing, missing = compare(missing, known.get("missing", []))
+    stale_extra, extra = compare(extra, known.get("extra", []))
+    return missing + stale_extra, extra + stale_missing
+
+
 def describe(missing, extra, limit=8):
     lines = []
     for label, rows in (("MISSING (oracle has, we do not)", missing), ("EXTRA (we have, oracle does not)", extra)):
@@ -498,16 +512,29 @@ def main(argv):
     ap.add_argument("targets", nargs="+")
     ap.add_argument("--date", default=DEFAULT_DATE)
     ap.add_argument("--bin")
+    ap.add_argument("--known", help="expect: record the fixture's current differences as known, for this reason")
     a = ap.parse_args(argv)
     if a.cmd == "expect":
         rules = registry(a.bin)
         for name in a.targets:
+            path = FEEDS / name / "expected.json"
             with tempfile.TemporaryDirectory() as tmp:
                 feed = materialize(name, Path(tmp) / "feed")
                 rows, _ = in_scope(oracle_report(feed, a.date), rules)
-            out = {"date": a.date, "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)", "notices": rows}
-            (FEEDS / name / "expected.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
-            print(name, Counter(r["code"] for r in rows))
+                out = {"date": a.date, "oracle": ORACLE, "notices": rows}
+                if a.known:
+                    missing, extra = compare(strip(notices(feed, a.date, a.bin)), rows)
+                    order = lambda r: (r["code"], json.dumps(r["notice"], sort_keys=True))  # noqa: E731
+                    out["known_differences"] = {
+                        "reason": a.known,
+                        "missing": sorted(missing, key=order),
+                        "extra": sorted(extra, key=order),
+                    }
+                elif path.exists() and "known_differences" in json.loads(path.read_text()):
+                    out["known_differences"] = json.loads(path.read_text())["known_differences"]
+            path.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+            known = out.get("known_differences")
+            print(name, Counter(r["code"] for r in rows), f"known: {known['reason']}" if known else "")
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         feed = _feed_dir(a.targets[0], tmp)

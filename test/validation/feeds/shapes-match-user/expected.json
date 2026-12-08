@@ -109,6 +109,7 @@
   {
    "code": "trip_distance_exceeds_shape_distance",
    "notice": {
+    "csvRowNumber": 7,
     "geoDistanceToShape": 111.1951011779014,
     "maxShapeDistanceTraveled": 4000.0,
     "maxTripDistanceTraveled": 4200.0,
@@ -118,5 +119,5 @@
    "severity": "ERROR"
   }
  ],
- "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
 }

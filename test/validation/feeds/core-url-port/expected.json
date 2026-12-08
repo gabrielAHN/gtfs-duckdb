@@ -1,5 +1,21 @@
 {
  "date": "2026-11-24",
+ "known_differences": {
+  "extra": [],
+  "missing": [
+   {
+    "code": "invalid_url",
+    "notice": {
+     "csvRowNumber": 12,
+     "fieldName": "route_url",
+     "fieldValue": "http://[2001:db8::1]:99999999999/",
+     "filename": "routes.txt"
+    },
+    "severity": "ERROR"
+   }
+  ],
+  "reason": "URLs: the official validator (9.0.0 and later, commons-validator 1.11.0) checks the port after an IPv6 address, this port follows commons-validator 1.6 (docs/validation.md, Known differences)."
+ },
  "notices": [
   {
    "code": "invalid_url",
@@ -17,6 +33,16 @@
     "csvRowNumber": 11,
     "fieldName": "route_url",
     "fieldValue": "https://192.0.2.1:99999999999/",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_url",
+   "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "route_url",
+    "fieldValue": "http://[2001:db8::1]:99999999999/",
     "filename": "routes.txt"
    },
    "severity": "ERROR"
@@ -91,5 +117,5 @@
    "severity": "WARNING"
   }
  ],
- "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
 }

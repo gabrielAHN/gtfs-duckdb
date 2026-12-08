@@ -89,7 +89,7 @@ FROM gtfs_v_stop_times st;
 -- the shape's largest one (first point with the maximum, by shape_pt_sequence). The distance is from that shape point
 -- to the last stop's own coordinates. Like the Java, one maximum per shape and one last stop time per trip (hash
 -- aggregates, keyed in gtfs_vr_shapes_points() / gtfs_vr_shapes_stop_times() order), and only for the trips whose
--- shape has a nonzero maximum.
+-- shape has a nonzero maximum. csvRowNumber is the trip's row in trips.txt.
 CREATE OR REPLACE MACRO gtfs_vr_shapes_trip_distance() AS TABLE
 WITH shape_max AS (
   -- A shape without any shape_dist_traveled has a zero maximum: skipped before aggregating.
@@ -106,7 +106,7 @@ WITH shape_max AS (
   WHERE m.dist <> 0
   GROUP BY p.shape_id, m.dist
 ), trip_shape AS (
-  SELECT t.trip_id, coalesce(t.shape_id, '') AS shape_id, ms.dist AS shape_dist, ms.ll
+  SELECT t.csv_row_number, t.trip_id, coalesce(t.shape_id, '') AS shape_id, ms.dist AS shape_dist, ms.ll
   FROM gtfs_v_trips t
   JOIN max_shape ms ON ms.shape_id = coalesce(t.shape_id, '')
 ), last_stop AS (
@@ -117,7 +117,7 @@ WITH shape_max AS (
   WHERE trip_id IN (SELECT coalesce(trip_id, '') FROM trip_shape)
   GROUP BY trip_id
 ), found AS (
-  SELECT t.trip_id, t.shape_id, ls.ls.dist AS trip_dist, t.shape_dist,
+  SELECT t.csv_row_number, t.trip_id, t.shape_id, ls.ls.dist AS trip_dist, t.shape_dist,
          gtfs_validation_distance_m(t.ll.lat, t.ll.lon, coalesce(s.stop_lat, 0), coalesce(s.stop_lon, 0)) AS gap_m
   FROM trip_shape t
   JOIN last_stop ls ON ls.trip_id = coalesce(t.trip_id, '')
@@ -127,8 +127,9 @@ WITH shape_max AS (
 )
 SELECT CASE WHEN gap_m > 11.1 THEN 'trip_distance_exceeds_shape_distance'
             ELSE 'trip_distance_exceeds_shape_distance_below_threshold' END AS code,
-       gtfs_validation_notice(json_object('tripId', trip_id, 'shapeId', shape_id, 'maxTripDistanceTraveled', trip_dist,
-         'maxShapeDistanceTraveled', shape_dist, 'geoDistanceToShape', gap_m)) AS notice
+       gtfs_validation_notice(json_object('tripId', trip_id, 'csvRowNumber', csv_row_number, 'shapeId', shape_id,
+         'maxTripDistanceTraveled', trip_dist, 'maxShapeDistanceTraveled', shape_dist, 'geoDistanceToShape', gap_m))
+         AS notice
 FROM found
 WHERE gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'stops.txt', 'shapes.txt']);
 

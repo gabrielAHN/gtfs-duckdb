@@ -1,8 +1,9 @@
 """Parity tests for PRAGMA gtfs_validate against the MobilityData gtfs-validator (stdlib only).
 
 Every fixture in test/validation/feeds/<name>/ (base files + overlay, see harness.materialize) carries expected.json:
-the in-scope notices the official validator jar reported for it. Each fixture runs on every DuckDB CLI in
-harness.duckdb_bins() (DuckDB 2.0.0 and 1.4.3 by default).
+the in-scope notices the official validator jar (harness.ORACLE) reported for it, and for a few fixtures the
+known_differences this port is known to report differently (harness.known_differences): those must occur exactly.
+Each fixture runs on every DuckDB CLI in harness.duckdb_bins() (DuckDB 2.0.0 and 1.4.3 by default).
 
 GTFS_VALIDATION_SCOPE=<group>[,<group>] (groups: core, generated, stops, stoptimes, routescal, shapes) limits the comparison to
 codes owned by those groups: a code owned only by in-scope groups must match exactly; a code shared with an
@@ -122,6 +123,13 @@ class FixtureParityTest(unittest.TestCase):
                         feed = harness.materialize(name, Path(tmp) / "feed")
                         ours = harness.strip(harness.notices(feed, expected["date"], bin_))
                     missing, extra = compare_in_scope(ours, expected["notices"])
+                    if "known_differences" in expected:
+                        known = expected["known_differences"]
+                        known = {
+                            "missing": [r for r in known["missing"] if r["code"] in EXACT],
+                            "extra": [r for r in known["extra"] if r["code"] in EXACT | NO_EXTRA],
+                        }
+                        missing, extra = harness.known_differences(missing, extra, known)
                     if missing or extra:
                         failures.append(f"{name} [{bin_}]\n{harness.describe(missing, extra)}")
                         self.fail(f"{name}:\n{harness.describe(missing, extra)}")

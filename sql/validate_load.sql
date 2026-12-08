@@ -29,11 +29,12 @@ WHERE line_no = 1 AND starts_with(line, chr(65279));
 -- enough to hold a value over 4096 chars or more than 512 values (gtfs_vc_failure reads them). Otherwise every later
 -- step parses the lines as it reads them (gtfs_vc_all_records), so the records are never written.
 INSERT INTO gtfs_vc_text
-SELECT {{FILE}}, NULL, gtfs_vc_invalid_line_ending_row(), open_line,
+SELECT {{FILE}}, NULL, struct_extract(ile, 'line_no'), struct_extract(ile, 'kind'), open_line,
   open_line OR EXISTS (SELECT 1 FROM gtfs_vc_lines WHERE strlen(line) > 4096
                          OR (strlen(line) >= 512 AND strlen(line) - strlen(replace(line, ',', '')) >= 512)),
   NULL, NULL, NULL, NULL
-FROM (SELECT EXISTS (SELECT 1 FROM gtfs_vc_line_records() WHERE kind = 'open') AS open_line);
+FROM (SELECT EXISTS (SELECT 1 FROM gtfs_vc_line_records() WHERE kind = 'open') AS open_line,
+             gtfs_vc_invalid_line_ending() AS ile);
 INSERT INTO gtfs_vc_records SELECT * FROM gtfs_vc_line_records() WHERE (SELECT records AND NOT multiline FROM gtfs_vc_text);
 -- The whole text, only for a quoted value spanning lines or a record the parser fails on (rare). The condition sits
 -- inside the subquery: DuckDB computes an uncorrelated subquery even when the UPDATE matches no row.
@@ -96,5 +97,6 @@ UNION ALL
 SELECT 'empty_required_file', gtfs_validation_notice(json_object('filename', {{FILE}}))
 WHERE {{REQUIRED}} AND gtfs_vc_status() = 'PARSABLE_HEADERS_AND_ROWS' AND NOT EXISTS (SELECT 1 FROM gtfs_v_{{TABLE}})
 UNION ALL
-SELECT 'invalid_line_ending', gtfs_validation_notice(json_object('filename', {{FILE}}, 'rowNumber', invalid_line_ending_row))
+SELECT 'invalid_line_ending', gtfs_validation_notice(json_object('filename', {{FILE}}, 'rowNumber', invalid_line_ending_row,
+  'lineEnding', invalid_line_ending))
 FROM gtfs_vc_text WHERE invalid_line_ending_row IS NOT NULL;

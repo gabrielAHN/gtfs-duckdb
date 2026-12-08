@@ -42,5 +42,5 @@
    "severity": "ERROR"
   }
  ],
- "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
 }

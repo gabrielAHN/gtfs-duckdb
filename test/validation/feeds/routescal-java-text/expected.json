@@ -5,6 +5,7 @@
    "code": "invalid_line_ending",
    "notice": {
     "filename": "routes.txt",
+    "lineEnding": "CR",
     "rowNumber": 7
    },
    "severity": "ERROR"
@@ -119,5 +120,5 @@
    "severity": "WARNING"
   }
  ],
- "oracle": "gtfs-validator-8.0.2-SNAPSHOT (f9f4b9e)"
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
 }

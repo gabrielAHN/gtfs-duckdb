@@ -9,9 +9,11 @@
 --   gtfs_vc_records  CSV records (gtfs_vc_line_records, or gtfs_vc_parse_records over the whole text when a quoted
 --                    value spans lines), univocity semantics as the oracle's settings give them:
 --                    ',' delimiter, '"' quote and escape, LF line separator, '#' comments, empty and whitespace-only
---                    lines skipped, values trimmed of chars <= ' ' outside quotes. Stored only when the whole-text
---                    parser or gtfs_vc_failure needs them; otherwise gtfs_vc_all_records() parses the lines as it reads
---                    them
+--                    lines skipped, values trimmed of chars <= ' ' outside quotes. A quote inside a quoted value that
+--                    is not doubled is read as gtfs-validator before 9.0.0 read it (univocity's STOP_AT_DELIMITER);
+--                    9.0.0 and later fail on it (RAISE_ERROR), a known difference (docs/validation.md). Stored only
+--                    when the whole-text parser or gtfs_vc_failure needs them; otherwise gtfs_vc_all_records() parses
+--                    the lines as it reads them
 --   gtfs_vc_header / gtfs_vc_state   header and header notices; gtfs_vc_pos   each schema column's header position
 --   gtfs_vc_wide_<table>  one row per data row: its length when it is not the header's, raw and typed value of each
 --                    schema column (generated per table by test/validation/gen_loader.py, like
@@ -458,7 +460,7 @@ CREATE OR REPLACE MACRO gtfs_vc_parser_settings() AS (
   || 'Skip empty lines=true'
   || chr(10)
   || chr(9)
-  || 'Unescaped quote handling=nullFormat configuration:'
+  || 'Unescaped quote handling=RAISE_ERRORFormat configuration:'
   || chr(10)
   || chr(9)
   || 'CsvFormat:'
@@ -537,12 +539,18 @@ CREATE OR REPLACE MACRO gtfs_vc_decode_invalid(content) AS (
                           lambda t: CASE WHEN regexp_full_match(t, gtfs_vc_utf8_valid_re()) THEN t ELSE 'EFBFBD' END),
                           ''))) END), '')
 );
--- LineEndingCheckingInputStream: line (1 + LFs before it) of the first CR not followed by LF, NULL if none. Per line
--- of gtfs_vc_lines: a CR before its last char, or any CR on the last line (no LF follows it).
-CREATE OR REPLACE MACRO gtfs_vc_invalid_line_ending_row() AS ((
-  SELECT min(line_no) FROM gtfs_vc_lines
-  WHERE contains(line, chr(13))
-    AND (strpos(line, chr(13)) < length(line) OR line_no = (SELECT max(line_no) FROM gtfs_vc_lines))
+-- LineEndingCheckingInputStream: the first invalid line ending, NULL if none, as {line_no, kind}: line_no the line
+-- (1 + LFs before it) of a CR not followed by LF, or of two or more CRs before an LF; kind its lineEnding. Per line of
+-- gtfs_vc_lines: a CR before its last char, or any CR on the last line (no LF follows it). The detector reports the
+-- first case it meets on that line: 'CR' for a CR followed by another char (one remains once the trailing CRs are
+-- trimmed) or by the end of the file (last line), else 'CRCRLF' (two or more CRs end the line, before its LF).
+CREATE OR REPLACE MACRO gtfs_vc_invalid_line_ending() AS ((
+  SELECT {'line_no': line_no,
+          'kind': CASE WHEN contains(rtrim(line, chr(13)), chr(13)) OR line_no = last THEN 'CR' ELSE 'CRCRLF' END}
+  FROM gtfs_vc_lines, (SELECT max(line_no) AS last FROM gtfs_vc_lines)
+  WHERE contains(line, chr(13)) AND (strpos(line, chr(13)) < length(line) OR line_no = last)
+  ORDER BY line_no
+  LIMIT 1
 ));
 
 -- ---------------------------------------------------------------- CSV records
@@ -1683,6 +1691,8 @@ CREATE OR REPLACE MACRO gtfs_vc_idn_authority_ok(a) AS (
   list_transform([CASE WHEN regexp_matches(a, '[^\x00-\x7F]') THEN coalesce(gtfs_vc_idn_to_ascii(a), a) ELSE a END],
     lambda au: gtfs_vc_authority_ok(au))[1]
 );
+-- gtfs-validator 9.0.0+ bundles commons-validator 1.11.0, which also parses the URL with java.net.URI and checks an
+-- IPv6 authority's port; this port keeps 1.6's checks, a known difference (docs/validation.md).
 -- commons-validator 1.6 UrlValidator.getInstance().isValid: URL_REGEX parts, scheme http/https/ftp, an authority
 -- (AUTHORITY_REGEX: [IPv6] or userinfo@host, port, nothing else), PATH_REGEX without '//' and without '..' above the
 -- root (URI.normalize), a query without whitespace. Hosts: DomainValidator (labels, a known TLD) or an IPv4 address.

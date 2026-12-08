@@ -1,0 +1,43 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "invalid_line_ending",
+   "notice": {
+    "filename": "routes.txt",
+    "lineEnding": "CR",
+    "rowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_line_ending",
+   "notice": {
+    "filename": "stops.txt",
+    "lineEnding": "CRCRLF",
+    "rowNumber": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_line_ending",
+   "notice": {
+    "filename": "trips.txt",
+    "lineEnding": "CR",
+    "rowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "new_line_in_value",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "fieldValue": "To\r\rMain",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

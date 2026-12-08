@@ -124,13 +124,14 @@ CREATE OR REPLACE TEMP TABLE gtfs_v_calendar_dates (
 -- Loader working tables, refilled for each loaded file by validate_load.sql (see validate_core.sql).
 -- The file being loaded: its decoded text (Java's UTF-8 decoding, U+FFFD for malformed bytes, BOMs stripped), only kept
 -- while gtfs_vc_parse_records or gtfs_vc_failure need it; the line of the first invalid line ending
--- (LineEndingCheckingInputStream), NULL when every line ends in LF or CRLF; multiline when a quoted value runs past the
--- end of its line; records when gtfs_vc_records holds the records (multiline, or a line long enough for
--- gtfs_vc_failure), else they are parsed from gtfs_vc_lines as they are read (gtfs_vc_all_records); last_rec the last
--- record; the header record (gtfs_vc_header_record): its record, line and names.
+-- (LineEndingCheckingInputStream), NULL when every line ends in LF or CRLF, and its kind ('CR' or 'CRCRLF'); multiline
+-- when a quoted value runs past the end of its line; records when gtfs_vc_records holds the records (multiline, or a
+-- line long enough for gtfs_vc_failure), else they are parsed from gtfs_vc_lines as they are read
+-- (gtfs_vc_all_records); last_rec the last record; the header record (gtfs_vc_header_record): its record, line and
+-- names.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_text (
-  filename VARCHAR, text VARCHAR, invalid_line_ending_row BIGINT, multiline BOOLEAN, records BOOLEAN, last_rec BIGINT,
-  header_rec BIGINT, header_row BIGINT, header_names VARCHAR[]);
+  filename VARCHAR, text VARCHAR, invalid_line_ending_row BIGINT, invalid_line_ending VARCHAR, multiline BOOLEAN,
+  records BOOLEAN, last_rec BIGINT, header_rec BIGINT, header_row BIGINT, header_names VARCHAR[]);
 -- Its lines (the text split on LF), line_no from 1.
 CREATE OR REPLACE TEMP TABLE gtfs_vc_lines (line_no BIGINT, line VARCHAR);
 -- Its CSV records as univocity returns them: kind comment / empty / ws (only whitespace) / row, the line number the

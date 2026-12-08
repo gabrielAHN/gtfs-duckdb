@@ -35,7 +35,7 @@
 | `invalid_date` | ERROR | core | A field cannot be parsed as date. |
 | `invalid_float` | ERROR | core | A field cannot be parsed as a floating point number. |
 | `invalid_integer` | ERROR | core | A field cannot be parsed as an integer. |
-| `invalid_line_ending` | ERROR | core | A GTFS text file contains a line ending other than LF or CRLF. |
+| `invalid_line_ending` | ERROR | core | A GTFS text file contains a line ending other than LF (\n) or CRLF (\r\n). |
 | `invalid_pickup_drop_off_window` | ERROR | stoptimes | The pickup/drop-off window in `stop_times.txt` is invalid. |
 | `invalid_row_length` | ERROR | core | Invalid csv row length. |
 | `invalid_time` | ERROR | core | A field cannot be parsed as time. |

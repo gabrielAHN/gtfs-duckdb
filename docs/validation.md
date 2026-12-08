@@ -243,6 +243,19 @@ The rules follow the official validator's Java code, but a few cases can still c
 - When the 4096-unit limit of `csv_parsing_failed` splits a character above U+FFFF (an emoji counts two UTF-16 units),
   this port's `parsedContent` and the end of its message leave that character out. The official validator writes half
   of it (a lone surrogate) in both, so its `report.json` is not valid JSON.
+- A quote inside a quoted value that is not doubled, as in `"Main "Street" Stop"` or `"First" "Stop"`. Since 9.0.0,
+  the official validator stops reading the file there and reports `csv_parsing_failed` ("Unescaped quote character"
+  or "Unexpected character … following quoted value"), with no notices for that row or the rows after it. This port
+  reads such a value as releases before 9.0.0 did, and checks those rows. A quote inside a value that does not start
+  with one (`First "Big" Stop`) is read the same way by both. Rules that run only when every file parses, such as
+  asking for `shapes.txt`, then run here and not in the official validator.
+- URLs. Since 9.0.0, the official validator checks URLs with commons-validator 1.11.0; this port follows
+  commons-validator 1.6, which earlier releases used. 1.11.0 also refuses a URL that Java's `java.net.URI` cannot
+  parse, such as one with a `%` not followed by two hex digits (`https://example.com/%zz`), a second `#`, or a
+  zero-width joiner in its host, and a port above 65535 after an IPv6 address (`http://[2001:db8::1]:99999999999/`).
+  Such a URL gets `invalid_url` from the official validator and none from this port; when it is the file's only error,
+  rules that run only on files without errors, such as asking for `shapes.txt`, then run here and not there. Its list
+  of top-level domains is also newer, so a host under a recently added or removed one can come out either way.
 - When trips follow the same stops and times, `fast_travel_between_consecutive_stops` reports the first trip in Java's
   hash map order. This port reproduces that order, except when a single hash bucket holds 8 or more trips.
 - Java's check for overlapping trips in a block treats services whose first common date is 1 January 1970 as never
@@ -253,7 +266,8 @@ The rules follow the official validator's Java code, but a few cases can still c
 
 ## How it is tested
 
-Each rule has small feeds whose expected notices are the official validator's own output (the 8.0.2-SNAPSHOT CLI,
-commit `f9f4b9e`), compared notice by notice, field by field, on DuckDB v2.0.0 and v1.4.3. Decimal fields such as
+Each rule has small feeds whose expected notices are the official validator's own output (the 9.0.1 CLI, release
+`v9.0.1`), compared notice by notice, field by field, on DuckDB v2.0.0 and v1.4.3. A feed that shows one of the known
+differences above lists the notices that differ, and the test requires exactly those. Decimal fields such as
 distances and speeds must match to 6 significant digits, and coordinates to 9. A whole real feed, the New York City
 Subway, is compared the same way on both versions. See [validation-internals.md](validation-internals.md#testing).
