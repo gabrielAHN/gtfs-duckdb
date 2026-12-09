@@ -363,143 +363,146 @@ SELECT * FROM (VALUES
   ('calendar_dates.txt', 3, 'exception_type', 'enum', 'GtfsCalendarDateExceptionType', 'REQUIRED', NULL)
 ) s(filename, col_ord, column_name, kind, java_type, level, bounds);
 -- The univocity CsvParserSettings dump the oracle's TextParsingException messages carry (CsvFile settings).
-CREATE OR REPLACE MACRO gtfs_vc_parser_settings() AS (
-  'Parser Configuration: CsvParserSettings:'
-  || chr(10)
-  || chr(9)
-  || 'Auto configuration enabled=true'
-  || chr(10)
-  || chr(9)
-  || 'Auto-closing enabled=true'
-  || chr(10)
-  || chr(9)
-  || 'Autodetect column delimiter=false'
-  || chr(10)
-  || chr(9)
-  || 'Autodetect quotes=false'
-  || chr(10)
-  || chr(9)
-  || 'Column reordering enabled=true'
-  || chr(10)
-  || chr(9)
-  || 'Delimiters for detection=null'
-  || chr(10)
-  || chr(9)
-  || 'Empty value=null'
-  || chr(10)
-  || chr(9)
-  || 'Escape unquoted values=false'
-  || chr(10)
-  || chr(9)
-  || 'Header extraction enabled=true'
-  || chr(10)
-  || chr(9)
-  || 'Headers=null'
-  || chr(10)
-  || chr(9)
-  || 'Ignore leading whitespaces=true'
-  || chr(10)
-  || chr(9)
-  || 'Ignore leading whitespaces in quotes=false'
-  || chr(10)
-  || chr(9)
-  || 'Ignore trailing whitespaces=true'
-  || chr(10)
-  || chr(9)
-  || 'Ignore trailing whitespaces in quotes=false'
-  || chr(10)
-  || chr(9)
-  || 'Input buffer size=1048576'
-  || chr(10)
-  || chr(9)
-  || 'Input reading on separate thread=false'
-  || chr(10)
-  || chr(9)
-  || 'Keep escape sequences=false'
-  || chr(10)
-  || chr(9)
-  || 'Keep quotes=false'
-  || chr(10)
-  || chr(9)
-  || 'Length of content displayed on error=-1'
-  || chr(10)
-  || chr(9)
-  || 'Line separator detection enabled=false'
-  || chr(10)
-  || chr(9)
-  || 'Maximum number of characters per column=4096'
-  || chr(10)
-  || chr(9)
-  || 'Maximum number of columns=512'
-  || chr(10)
-  || chr(9)
-  || 'Normalize escaped line separators=true'
-  || chr(10)
-  || chr(9)
-  || 'Null value=null'
-  || chr(10)
-  || chr(9)
-  || 'Number of records to read=all'
-  || chr(10)
-  || chr(9)
-  || 'Processor=none'
-  || chr(10)
-  || chr(9)
-  || 'Restricting data in exceptions=false'
-  || chr(10)
-  || chr(9)
-  || 'RowProcessor error handler=null'
-  || chr(10)
-  || chr(9)
-  || 'Selected fields=none'
-  || chr(10)
-  || chr(9)
-  || 'Skip bits as whitespace=true'
-  || chr(10)
-  || chr(9)
-  || 'Skip empty lines=true'
-  || chr(10)
-  || chr(9)
-  || 'Unescaped quote handling=RAISE_ERRORFormat configuration:'
-  || chr(10)
-  || chr(9)
-  || 'CsvFormat:'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Comment character=#'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Field delimiter=,'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Line separator (normalized)=\n'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Line separator sequence=\n'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Quote character="'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Quote escape character="'
-  || chr(10)
-  || chr(9)
-  || chr(9)
-  || 'Quote escape escape character=null'
-  || chr(10)
-);
+-- One concat(...) call, not a chain of ||: DuckDB nests one call per || and walks the nesting recursively,
+-- and as a chain of 128 || this string overflowed DuckDB-WASM's stack in WebKit (Safari's engine).
+CREATE OR REPLACE MACRO gtfs_vc_parser_settings() AS (concat(
+  'Parser Configuration: CsvParserSettings:',
+  chr(10),
+  chr(9),
+  'Auto configuration enabled=true',
+  chr(10),
+  chr(9),
+  'Auto-closing enabled=true',
+  chr(10),
+  chr(9),
+  'Autodetect column delimiter=false',
+  chr(10),
+  chr(9),
+  'Autodetect quotes=false',
+  chr(10),
+  chr(9),
+  'Column reordering enabled=true',
+  chr(10),
+  chr(9),
+  'Delimiters for detection=null',
+  chr(10),
+  chr(9),
+  'Empty value=null',
+  chr(10),
+  chr(9),
+  'Escape unquoted values=false',
+  chr(10),
+  chr(9),
+  'Header extraction enabled=true',
+  chr(10),
+  chr(9),
+  'Headers=null',
+  chr(10),
+  chr(9),
+  'Ignore leading whitespaces=true',
+  chr(10),
+  chr(9),
+  'Ignore leading whitespaces in quotes=false',
+  chr(10),
+  chr(9),
+  'Ignore trailing whitespaces=true',
+  chr(10),
+  chr(9),
+  'Ignore trailing whitespaces in quotes=false',
+  chr(10),
+  chr(9),
+  'Input buffer size=1048576',
+  chr(10),
+  chr(9),
+  'Input reading on separate thread=false',
+  chr(10),
+  chr(9),
+  'Keep escape sequences=false',
+  chr(10),
+  chr(9),
+  'Keep quotes=false',
+  chr(10),
+  chr(9),
+  'Length of content displayed on error=-1',
+  chr(10),
+  chr(9),
+  'Line separator detection enabled=false',
+  chr(10),
+  chr(9),
+  'Maximum number of characters per column=4096',
+  chr(10),
+  chr(9),
+  'Maximum number of columns=512',
+  chr(10),
+  chr(9),
+  'Normalize escaped line separators=true',
+  chr(10),
+  chr(9),
+  'Null value=null',
+  chr(10),
+  chr(9),
+  'Number of records to read=all',
+  chr(10),
+  chr(9),
+  'Processor=none',
+  chr(10),
+  chr(9),
+  'Restricting data in exceptions=false',
+  chr(10),
+  chr(9),
+  'RowProcessor error handler=null',
+  chr(10),
+  chr(9),
+  'Selected fields=none',
+  chr(10),
+  chr(9),
+  'Skip bits as whitespace=true',
+  chr(10),
+  chr(9),
+  'Skip empty lines=true',
+  chr(10),
+  chr(9),
+  'Unescaped quote handling=RAISE_ERRORFormat configuration:',
+  chr(10),
+  chr(9),
+  'CsvFormat:',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Comment character=#',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Field delimiter=,',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Line separator (normalized)=\n',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Line separator sequence=\n',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Quote character="',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Quote escape character="',
+  chr(10),
+  chr(9),
+  chr(9),
+  'Quote escape escape character=null',
+  chr(10)
+));
 -- GENERATED-END
 
 -- Whitespace for univocity (skip bits as whitespace) and String.trim(): every char <= ' '.
 CREATE OR REPLACE MACRO gtfs_vc_ws() AS (
-  chr(0) || chr(1) || chr(2) || chr(3) || chr(4) || chr(5) || chr(6) || chr(7) || chr(8) || chr(9) || chr(10)
-  || chr(11) || chr(12) || chr(13) || chr(14) || chr(15) || chr(16) || chr(17) || chr(18) || chr(19) || chr(20) || chr(21) || chr(22) || chr(23) || chr(24) || chr(25) || chr(26) || chr(27) || chr(28) || chr(29) || chr(30) || chr(31) || chr(32)
+  concat(chr(0), chr(1), chr(2), chr(3), chr(4), chr(5), chr(6), chr(7), chr(8), chr(9), chr(10),
+         chr(11), chr(12), chr(13), chr(14), chr(15), chr(16), chr(17), chr(18), chr(19), chr(20), chr(21),
+         chr(22), chr(23), chr(24), chr(25), chr(26), chr(27), chr(28), chr(29), chr(30), chr(31), chr(32))
 );
 
 -- String.trim() and univocity's whitespace trimming: chars <= ' ' at both ends (cheap when there are none).

@@ -281,6 +281,9 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
   row a notice reports and the gating above. Read the Java source; do not reconstruct a rule from its documentation.
 - Must run on DuckDB 2.0.0 and 1.4.3 (the browser build still uses DuckDB-WASM 1.4), with core functions only: no
   spatial, httpfs or other extension, no `INSTALL`/`LOAD`.
+- Build a long string with one `concat(...)` call, not a chain of `||`: DuckDB nests one call per `||` and walks the
+  nesting recursively, and DuckDB-WASM in WebKit (Safari's engine) ran out of stack on a chain of 128 that Chrome and
+  native DuckDB ran ("Maximum call stack size exceeded"). `test/test_sql_chains.py` allows at most 16 `||` in a row.
 - Must scale to a large feed: the NYC subway feed (562,944 stop_times, 5 MB of shapes) must validate in well under a
   minute. Avoid unbounded self-joins: partition by trip, shape or a coordinate grid.
 - Order stop times per trip only for the columns a rule reads, inside the rule: a window `PARTITION BY trip_id ORDER BY
@@ -374,5 +377,7 @@ of nested lambdas.
 - `python3 test/validation/harness.py diff <feed dir or zip>` compares a feed with the oracle, code by code. For a
   zip the oracle reads the zip itself and the port its root files; a zip with GTFS files in a subfolder is an error.
 - `python3 test/validation/gen_loader.py --check` fails when the generated loader blocks are out of date.
+- `python3 -m unittest discover -s test -p 'test_sql_chains.py' -v` fails when a statement in `sql/` chains more than
+  16 `||` (see the constraints above).
 - A notice whose file field names alternatives (`calendar.txt or calendar_dates.txt`) is in scope when every
   alternative is one of the 8 files.
