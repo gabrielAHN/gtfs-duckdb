@@ -11,6 +11,7 @@
 - Integers, enums, dates and colours accept the non-ASCII digits Java's `Integer.parseInt` reads (Arabic-Indic, Devanagari, full-width and every other Unicode decimal digit; full-width A–F in colours), so `٣` is route type 3 rather than an `invalid_integer`.
 - Floats accept Java's hexadecimal form (`0x1.4p5` is 40.0) with the value Java computes, rather than an `invalid_float`.
 - `gtfs_validate_sql` and `PRAGMA gtfs_validate` refuse a date that names no day (`2026-02-30`) up front with the documented error, rather than returning statements that fail when run.
+- `community/docs/function_descriptions.csv` gives every function `LOAD` registers a description, a comment and an example, for the description, comment and examples columns of the DuckDB community extensions page. `test/test_function_descriptions.py` fails when a registered function has no row, and runs every example against the built extension.
 - The statements of `gtfs_validate_sql` run in WebKit, Safari's engine. On an https page, DuckDB-WASM there ran out of stack ("Maximum call stack size exceeded") on the 128 `||` that built the parser settings `csv_parsing_failed` quotes, so validation stopped at `stops.txt`. That text and the whitespace set of `gtfs_vc_ws()` (32 `||`) are now one `concat(...)` call each, with the same strings, and `test/test_sql_chains.py` allows at most 16 `||` in a row.
 
 ## 1.0.2
