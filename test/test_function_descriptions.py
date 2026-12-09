@@ -21,6 +21,7 @@ Run: python3 -m unittest discover -s test -p 'test_function_descriptions.py' -v 
 import csv
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,6 +34,11 @@ HEADER = ["function", "description", "comment", "example"]
 FIXTURE = (ROOT / "test" / "fixtures" / "normalized.sql").read_text()
 VALIDATION_FEED = ROOT / "test" / "validation" / "feeds" / "base"
 VALIDATION_DATE = "2026-11-24"
+# The columns a normalize pragma reads from <table>_raw without adding them first.
+RAW_KEY_COLUMNS = {
+    "stops": ["stop_id", "stop_name", "stop_lat", "stop_lon"],
+    "pathways": ["pathway_id", "from_stop_id", "to_stop_id"],
+}
 INTERNAL_PREFIX = "Internal helper of PRAGMA gtfs_validate and gtfs_validate_sql; not a stable API."
 
 
@@ -53,7 +59,9 @@ def registered_from_sources():
     names |= set(re.findall(r'TableFunctionSet\s+\w+\(\s*"(\w+)"\s*\)', body))
     loop = re.search(r"for \(auto sql : \{(.*?)\}\)", body, re.S)
     assert loop, "LoadInternal's macro loop not found"
-    sections = [c.removeprefix("GTFS_").removesuffix("_SQL").lower() for c in re.findall(r"GTFS_\w+_SQL", loop.group(1))]
+    sections = [
+        c.removeprefix("GTFS_").removesuffix("_SQL").lower() for c in re.findall(r"GTFS_\w+_SQL", loop.group(1))
+    ]
     assert sections, "LoadInternal's macro loop lists no SQL section"
     for section in sections:
         text = re.sub(r"--[^\n]*", "", (ROOT / "sql" / f"{section}.sql").read_text())
@@ -117,6 +125,8 @@ class FunctionDescriptionsExtensionTest(unittest.TestCase):
         cls.rows = read_rows()[1:]
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
+        # The examples name this feed as 'feed', relative to the directory every CLI runs in.
+        shutil.copytree(VALIDATION_FEED, Path(cls.tmp.name) / "feed")
 
     def cli(self, script, *flags):
         env = {k: v for k, v in os.environ.items() if k != "AI_AGENT"}
@@ -165,7 +175,14 @@ class FunctionDescriptionsExtensionTest(unittest.TestCase):
         config = f"SET extension_directories=[{quote(self.cache)}];\n" if self.cache else ""
         lines = [config + "LOAD spatial;", f"LOAD {quote(self.extension)};", FIXTURE, "PRAGMA gtfs_init;"]
         if function.startswith("gtfs_v"):
-            lines.append(f"PRAGMA gtfs_validate({quote(VALIDATION_FEED)}, {quote(VALIDATION_DATE)});")
+            lines.append(f"PRAGMA gtfs_validate('feed', {quote(VALIDATION_DATE)});")
+        if function.startswith("gtfs_normalize_"):
+            # The normalize pragmas turn <table>_raw into <table>, which must not exist yet.
+            table = function.removeprefix("gtfs_normalize_")
+            columns = RAW_KEY_COLUMNS.get(table, ["dummy"])
+            lines.append(
+                f"PRAGMA gtfs_drop;\nCREATE TEMP TABLE {table}_raw AS SELECT {', '.join(f'1 AS {c}' for c in columns)};"
+            )
         lines += ["SET threads = 2;", "SET memory_limit = '1GB';", example]
         return "\n".join(lines) + "\n"
 
