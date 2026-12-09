@@ -81,8 +81,11 @@ def registered_from_sources():
     ]
     assert sections, "LoadInternal's macro loop lists no SQL section"
     # IsMacro() accepts every macro and table macro statement, so CREATE [OR REPLACE] [TEMP|TEMPORARY] MACRO|FUNCTION
-    # [IF NOT EXISTS] all register a function.
-    macro = r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:LOCAL\s+|GLOBAL\s+)?(?:TEMP|TEMPORARY)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\("
+    # [IF NOT EXISTS] all register a function, whether its name is bare, double-quoted or schema-qualified.
+    macro = (
+        r'^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:LOCAL\s+|GLOBAL\s+)?(?:TEMP|TEMPORARY)\s+)?(?:MACRO|FUNCTION)\s+'
+        r'(?:IF\s+NOT\s+EXISTS\s+)?(?:"?\w+"?\s*\.\s*){0,2}"?(\w+)"?\s*\('
+    )
     for section in sections:
         text = re.sub(r"--[^\n]*", "", (ROOT / "sql" / f"{section}.sql").read_text())
         names |= set(re.findall(macro, text, re.I | re.M))
