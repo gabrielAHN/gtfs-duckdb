@@ -51,10 +51,27 @@ def read_rows():
         return list(csv.reader(handle))
 
 
+def unrecognised_registrations(body):
+    """The loader.RegisterFunction calls whose function name this test cannot derive; they must not be skipped silently."""
+    table_sets = set(re.findall(r"TableFunctionSet\s+(\w+)\s*\(", body))
+    macro_infos = set(re.findall(r"auto\s*&\s*(\w+)\s*=[^;]*Cast<CreateMacroInfo>", body))
+    unknown = []
+    for call in re.split(r"\bRegisterFunction\s*\(", body)[1:]:
+        call = " ".join(call.split())
+        if re.match(r'PragmaFunction::Pragma(?:Statement|Call)\(\s*"\w+"', call):
+            continue
+        if re.match(r"(\w+)\)", call) and re.match(r"(\w+)\)", call).group(1) in table_sets | macro_infos:
+            continue
+        unknown.append(call[:100])
+    return unknown
+
+
 def registered_from_sources():
     """The function names LoadInternal registers: pragmas, the table function and the macros of its SQL sections."""
     source = (ROOT / "src" / "gtfs_extension.cpp").read_text()
     body = source[source.index("static void LoadInternal") : source.index("void GtfsExtension::Load")]
+    unknown = unrecognised_registrations(body)
+    assert not unknown, f"RegisterFunction calls this test cannot derive names from, add support for them: {unknown}"
     names = set(re.findall(r'PragmaFunction::Pragma(?:Statement|Call)\(\s*"(\w+)"', body))
     names |= set(re.findall(r'TableFunctionSet\s+\w+\(\s*"(\w+)"\s*\)', body))
     loop = re.search(r"for \(auto sql : \{(.*?)\}\)", body, re.S)
@@ -63,9 +80,12 @@ def registered_from_sources():
         c.removeprefix("GTFS_").removesuffix("_SQL").lower() for c in re.findall(r"GTFS_\w+_SQL", loop.group(1))
     ]
     assert sections, "LoadInternal's macro loop lists no SQL section"
+    # IsMacro() accepts every macro and table macro statement, so CREATE [OR REPLACE] [TEMP|TEMPORARY] MACRO|FUNCTION
+    # [IF NOT EXISTS] all register a function.
+    macro = r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:LOCAL\s+|GLOBAL\s+)?(?:TEMP|TEMPORARY)\s+)?(?:MACRO|FUNCTION)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s*\("
     for section in sections:
         text = re.sub(r"--[^\n]*", "", (ROOT / "sql" / f"{section}.sql").read_text())
-        names |= set(re.findall(r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?MACRO\s+(\w+)\s*\(", text, re.I | re.M))
+        names |= set(re.findall(macro, text, re.I | re.M))
     return names
 
 
@@ -85,6 +105,7 @@ class FunctionDescriptionsFileTest(unittest.TestCase):
             for name, cell in zip(HEADER, row):
                 with self.subTest(function=row[0], column=name):
                     self.assertTrue(cell.strip(), "empty cell")
+                    self.assertEqual(cell, cell.strip(), "leading or trailing whitespace")
                     self.assertNotIn("\n", cell)
                     self.assertNotIn("\r", cell)
         names = [row[0] for row in rows[1:]]
