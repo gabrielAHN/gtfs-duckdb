@@ -33,6 +33,7 @@ The extension is in the [DuckDB community repository](https://duckdb.org/communi
 - `test/test_*.py`, `test/*.mjs`: native, parity, lifecycle, staging and browser tests against built artifacts.
 - `test/validation/`: small feeds for each validation rule with the official validator's notices, and the harness that compares them.
 - `community/description.yml`: descriptor for the DuckDB community-extensions repository.
+- `community/docs/function_descriptions.csv`: description, comment and example of every registered function, for the community extensions page.
 
 ## Building
 
@@ -96,7 +97,8 @@ Signed distribution goes through the [DuckDB community extensions](https://duckd
 
 1. Merge to `main` and tag the merge commit `v1.0.2`, so built binaries report `v1.0.2` instead of a commit hash.
 2. Copy the merged commit SHA into `community/description.yml` (`repo.ref`); `extension.version` is `1.0.2`.
-3. Open a pull request to `duckdb/community-extensions` that sets the same `ref` and `version` in `extensions/gtfs/description.yml` (1.0.2 added that file in [#3494](https://github.com/duckdb/community-extensions/pull/3494)).
+3. Copy `community/docs/function_descriptions.csv` to `extensions/gtfs/docs/function_descriptions.csv` in the community repository. Its page generator joins that file on the function name to fill the description, comment and example of every function the page lists; a function missing from it shows NULL. `test/test_function_descriptions.py` fails when the file and the registered functions differ.
+4. Open a pull request to `duckdb/community-extensions` that sets the same `ref` and `version` in `extensions/gtfs/description.yml` (1.0.2 added that file in [#3494](https://github.com/duckdb/community-extensions/pull/3494)) and adds the file from step 3.
 
 Once it is merged and the community deploy has run, `INSTALL gtfs FROM community` installs the new version.
 
