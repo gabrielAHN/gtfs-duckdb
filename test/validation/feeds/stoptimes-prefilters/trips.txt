@@ -1,0 +1,6 @@
+route_id,service_id,trip_id,block_id
+R1,SV,P1,B1
+R1,SV,P2,B1
+R1,SV,P3,
+R1,SV,P4,
+R1,SV,P6,

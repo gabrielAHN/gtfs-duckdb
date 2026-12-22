@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,14 @@ const { build } = require('esbuild');
 const browserModule = (await build({ entryPoints: [resolve(wasmDist, 'duckdb-browser.mjs')], bundle: true, format: 'esm', platform: 'browser', write: false })).outputFiles[0].contents;
 const requests = [];
 const fixture = await readFile(resolve(root, 'test/fixtures/normalized.sql'), 'utf8');
+// gtfs_validate_sql case: the base validation fixture, registered in the browser under validate-feed/.
+const feedDir = resolve(root, 'test/validation/feeds/base');
+const feedNames = (await readdir(feedDir)).filter(name => name.endsWith('.txt')).sort();
+const feed = Object.fromEntries(await Promise.all(feedNames.map(async name => [name, await readFile(resolve(feedDir, name), 'utf8')])));
+const feedExpected = JSON.parse(await readFile(resolve(feedDir, 'expected.json'), 'utf8'));
+const feedCodes = [...new Set(feedExpected.notices.map(notice => notice.code))].sort();
+// The files gtfs_validate loads, in its order.
+const validatedFiles = ['stops', 'pathways', 'routes', 'trips', 'stop_times', 'shapes', 'calendar', 'calendar_dates'].map(table => `${table}.txt`);
 const macroNames = (await Promise.all(['load', 'init', 'reroute', 'sonify'].map(name => readFile(resolve(root, `sql/${name}.sql`), 'utf8')))).flatMap(sql => [...sql.matchAll(/CREATE OR REPLACE MACRO\s+(\w+)/g)].map(match => match[1])).sort();
 const baselineErrors = process.argv.includes('--baseline-errors');
 const unsignedOnly = process.argv.includes('--unsigned-only');
@@ -72,7 +80,7 @@ try {
     for (const allowUnsignedExtensions of (baselineErrors ? [false] : unsignedOnly ? [true] : [true, false])) {
       const page = await browser.newPage();
       await page.goto(origin);
-      const result = await evaluateCase(page, async ({ variant, allowUnsignedExtensions, repository, baselineErrors, fixture, macroNames }) => {
+      const result = await evaluateCase(page, async ({ variant, allowUnsignedExtensions, repository, baselineErrors, fixture, macroNames, feed, feedDate }) => {
         const duckdb = await import('/duckdb/duckdb-browser.mjs');
         const worker = new Worker(`/duckdb/duckdb-browser-${variant}.worker.js`);
         const db = new duckdb.AsyncDuckDB(new duckdb.VoidLogger(), worker);
@@ -112,13 +120,20 @@ try {
           await conn.query('PRAGMA gtfs_refresh');
           await conn.query('PRAGMA gtfs_refresh');
           const refreshed = await rows("SELECT stop_name, (SELECT count(*) FROM EditStopTable) AS pending FROM StationsTable WHERE stop_id='S'");
+          console.log('GTFS_STAGE:validate sql');
+          const encoder = new TextEncoder();
+          for (const [name, text] of Object.entries(feed)) await db.registerFileBuffer(`validate-feed/${name}`, encoder.encode(text));
+          const statements = await rows(`SELECT step, section, file, sql FROM gtfs_validate_sql('validate-feed', '${feedDate}') ORDER BY step`);
+          for (const statement of statements.slice(0, -1)) await conn.query(statement.sql);
+          const summary = await rows(statements[statements.length - 1].sql);
+          const validation = { statements: statements.length, stepsInOrder: statements.every((row, i) => row.step === i + 1), sections: [statements[0].section, statements[statements.length - 1].section], loaded: statements.filter(row => row.section === 'load').map(row => row.file).filter((file, i, all) => all.indexOf(file) === i), codes: summary.map(row => row.code).sort() };
           await conn.close();
           const second = await db.connect();
           const newConnection = (await second.query('SELECT route_type_to_name(3) AS name')).toArray().map(row => row.toJSON());
           await second.close();
-          return { variant, allowUnsignedExtensions, engine, missingBeforeLoad, values, tables, preserved, newConnection, registered, availability, path, afterMidnight, refreshed, elapsedMs: performance.now() - started };
+          return { variant, allowUnsignedExtensions, engine, missingBeforeLoad, values, tables, preserved, newConnection, registered, availability, path, afterMidnight, refreshed, validation, elapsedMs: performance.now() - started };
         } finally { console.log('GTFS_STAGE:terminate'); await db.terminate(); worker.terminate(); }
-      }, { variant, allowUnsignedExtensions, repository, baselineErrors, fixture, macroNames });
+      }, { variant, allowUnsignedExtensions, repository, baselineErrors, fixture, macroNames, feed, feedDate: feedExpected.date });
       results.push(result);
       console.log(JSON.stringify(result));
       assert.deepEqual(result.engine, [{ version: 'v1.4.3' }]);
@@ -138,6 +153,12 @@ try {
         assert.deepEqual(result.path, [{ path_description: 'E -> P -> Q', hop_count: 2 }]);
         assert.deepEqual(result.afterMidnight, [{ t: '25:01:02' }]);
         assert.deepEqual(result.refreshed, [{ stop_name: 'Renamed Station', pending: 1 }]);
+        assert.ok(result.validation.statements > 0);
+        assert.equal(result.validation.stepsInOrder, true);
+        assert.deepEqual(result.validation.sections, ['schema', 'finish']);
+        assert.deepEqual(result.validation.loaded, validatedFiles.filter(name => feedNames.includes(name)));
+        assert.ok(result.validation.codes.includes('missing_recommended_file'));
+        assert.deepEqual(result.validation.codes, feedCodes);
       }
       await page.close();
     }

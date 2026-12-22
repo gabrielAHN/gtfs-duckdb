@@ -12,6 +12,36 @@ Imports a GTFS feed from a directory in one call: creates the edit tables, drops
 PRAGMA gtfs_import('feed');
 ```
 
+## Validation
+
+### gtfs_validate(directory[, date])
+
+Checks the GTFS files `gtfs_import` reads (stops, pathways, routes, trips, stop_times, shapes, calendar and calendar_dates) with the rules of the [MobilityData GTFS validator](https://github.com/MobilityData/gtfs-validator), ported to SQL. It returns one row per notice code (`severity`, `code`, `total_notices`), errors first, and keeps every notice in the `gtfs_validation_notices` table. `date` (`YYYY-MM-DD`, default today) is the date that rules about expired or future service check against. It does not import the feed or change the dataset. See [validation.md](validation.md).
+
+```sql
+PRAGMA gtfs_validate('feed');
+PRAGMA gtfs_validate('feed', '2026-11-24');
+SELECT code, filename, csv_row_number, notice FROM gtfs_validation_notices WHERE severity = 'ERROR';
+```
+
+### gtfs_validate_sql(directory[, date])
+
+Returns the statements `PRAGMA gtfs_validate(directory, date)` runs, one row each, without running them: `step` (BIGINT, the order to run them in), `section` (`schema`, `begin`, `load`, `missing` or `finish`), `file` (the file a `load` or `missing` statement reads or records, NULL otherwise) and `sql` (one statement, ending with `;`). It checks its arguments as the PRAGMA does, with the same errors. Run the statements in `step` order in one connection, each as its own query: the last one returns the PRAGMA's summary and `gtfs_validation_notices` holds the same notices. On DuckDB v2.0 this frees the working tables between statements, which the PRAGMA cannot; see [validation.md](validation.md#running-the-statements-one-by-one).
+
+```sql
+SELECT step, section, file, sql FROM gtfs_validate_sql('feed', '2026-11-24') ORDER BY step;
+```
+
+### gtfs_validation_rules()
+
+Lists every rule `gtfs_validate` checks: `code`, `severity`, `notice_fields` and `notice_field_types`, `reachable` (false for the rules that cannot fire on these 8 files) and a `summary`.
+
+```sql
+SELECT code, severity, summary FROM gtfs_validation_rules() ORDER BY code;
+```
+
+The other `gtfs_validation_*` macros and the `gtfs_validate_rules_*`, `gtfs_vc_*` and `gtfs_vr_*` macros are internal parts of `gtfs_validate`. They can change in any release.
+
 ## Scalar Macros
 
 Utility macros for data conversion, available in any SQL query.

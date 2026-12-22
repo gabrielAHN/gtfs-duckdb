@@ -1,0 +1,7 @@
+route_id,service_id,trip_id,trip_headsign
+R1,SV,TA,
+R1,SV,TB,
+R1,SV,TC,
+R1,SV,TD,
+R1,SV,TE,Bravo
+R1,SV,TF,Bravo

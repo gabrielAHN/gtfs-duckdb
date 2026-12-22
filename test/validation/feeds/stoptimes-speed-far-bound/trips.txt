@@ -1,0 +1,5 @@
+route_id,service_id,trip_id
+R1,SV,UNDER
+R1,SV,OVER
+R1,SV,ODDSEC
+R1,SV,GAP
