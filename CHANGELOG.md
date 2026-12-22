@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
+
+Adds GTFS validation: `PRAGMA gtfs_validate` checks the files `gtfs_import` reads with the MobilityData GTFS validator's rules (9.0.1). `LOAD` registers 312 functions (96 in 1.0.2).
 
 - `PRAGMA gtfs_validate(directory[, date])` checks the files `gtfs_import` reads (stops, pathways, routes, trips, stop_times, shapes, calendar and calendar_dates) with the rules of the [MobilityData GTFS validator](https://github.com/MobilityData/gtfs-validator), ported to SQL. It reports the notices the official validator (9.0.1) reports for those files, with the same codes, severities and fields, returns one row per code and keeps every notice in the `gtfs_validation_notices` table. It does not import the feed or change the dataset. See [docs/validation.md](docs/validation.md).
 - `gtfs_validation_rules()` lists the 111 rules. The other validation macros are internal.
