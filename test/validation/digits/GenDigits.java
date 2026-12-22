@@ -25,9 +25,9 @@ public class GenDigits {
     public static void main(String[] args) throws IOException {
         StringBuilder from = new StringBuilder(), to = new StringBuilder();
         for (int c = 0x80; c <= 0xFFFF; c++) {
-            int d = Character.digit((char)c, 16);
+            int d = Character.digit((char) c, 16);
             if (d >= 0) {
-                from.append((char)c);
+                from.append((char) c);
                 to.append(Character.toUpperCase(Character.forDigit(d, 16)));
             }
         }
@@ -60,5 +60,4 @@ public class GenDigits {
         Files.write(sql, text.getBytes(StandardCharsets.UTF_8));
         System.err.println("digits " + from.length());
     }
-
 }
