@@ -87,7 +87,7 @@ To serve locally built artifacts as an extension repository for GTFS Viz develop
 
 ## Releasing
 
-The current release is **1.0.2**. Each version is listed in [CHANGELOG.md](CHANGELOG.md).
+The current release is **1.1.0**. Each version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 GitHub Actions (`.github/workflows/MainDistributionPipeline.yml`) runs on pull requests, pushes to `main` and manual dispatch. It builds native binaries against DuckDB v2.0.0 and `wasm_eh`/`wasm_mvp` against DuckDB-WASM v1.4.3, runs the format checks and test suites, and uploads an unsigned development repository artifact. These artifacts are for testing only.
 
@@ -95,8 +95,8 @@ Each push to `main` also republishes the unsigned development repository as `gtf
 
 Signed distribution goes through the [DuckDB community extensions](https://duckdb.org/community_extensions/documentation) repository, whose CI builds and signs every platform:
 
-1. Merge to `main` and tag the merge commit `v1.0.2`, so built binaries report `v1.0.2` instead of a commit hash.
-2. Copy the merged commit SHA into `community/description.yml` (`repo.ref`); `extension.version` is `1.0.2`.
+1. Merge to `main` and tag the merge commit `v1.1.0`, so built binaries report `v1.1.0` instead of a commit hash.
+2. Copy the merged commit SHA into `community/description.yml` (`repo.ref`); `extension.version` is `1.1.0`.
 3. Copy `community/docs/function_descriptions.csv` to `extensions/gtfs/docs/function_descriptions.csv` in the community repository. Its page generator joins that file on the function name to fill the description, comment and example of every function the page lists; a function missing from it shows NULL. `test/test_function_descriptions.py` fails when the file and the registered functions differ.
 4. Open a pull request to `duckdb/community-extensions` that sets the same `ref` and `version` in `extensions/gtfs/description.yml` (1.0.2 added that file in [#3494](https://github.com/duckdb/community-extensions/pull/3494)) and adds the file from step 3.
 
