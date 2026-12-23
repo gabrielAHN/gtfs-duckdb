@@ -94,6 +94,7 @@ class ReleaseTests(unittest.TestCase):
         self.api = FakeGitHub()
         self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0', release.commit_of('v1.1.0'))
         self.created = []
+        self.built = None  # what the staged binaries report as their version; None means HEAD
 
     def git(self, *args, cwd=None):
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args], cwd=cwd, check=True)
@@ -132,7 +133,16 @@ class ReleaseTests(unittest.TestCase):
             (repository / path).parent.mkdir(parents=True, exist_ok=True)
             (repository / path).write_bytes(platform.encode())
             digest = hashlib.sha256(b'other' if damage else platform.encode()).hexdigest()
-            entries.append(dict(target=target, version=version, platform=platform, path=path, sha256=digest))
+            entries.append(
+                dict(
+                    target=target,
+                    version=version,
+                    platform=platform,
+                    path=path,
+                    sha256=digest,
+                    extension_version=release.commit_of('HEAD')[:10] if self.built is None else self.built,
+                )
+            )
         (repository / 'manifest.json').write_text(json.dumps({'artifacts': entries}))
         return repository
 
@@ -211,14 +221,22 @@ class ReleaseTests(unittest.TestCase):
         self.publish()
         self.submit()
         self.api.pulls, self.api.branch, self.api.writes = [pull()], True, []
+        self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR] += '# a maintainer edit\n'
+        self.commit({'README.md': '2'})
         self.assertIn('is open: old-pull', self.submit())
-        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.writes(), [], 'edits on the open pull request stay')
         self.commit({'sql/a.sql': '3'})
         self.publish()
         self.assertIn('Updated the open pull request to gtfs 1.1.2: old-pull', self.submit())
         self.assertEqual([method for method, _path, _body in self.api.writes], ['POST', 'POST', 'PATCH', 'PATCH'])
         self.assertEqual(self.api.writes[-1][1], f'repos/{release.UPSTREAM}/pulls/7')
         self.assertEqual(self.api.writes[-1][2]['title'], 'Update gtfs to 1.1.2')
+        self.api.writes = []  # the branch was pushed, but renaming the pull request failed
+        self.assertIn('Updated the open pull request', self.submit())
+        self.assertEqual(self.writes(), ['7'])
+        self.api.pulls, self.api.writes = [pull(title='gtfs: new functions')], []
+        self.assertIn('is open', self.submit())
+        self.assertEqual(self.writes(), [], 'a title someone else chose stays')
 
     def test_a_closed_pull_request_is_not_opened_again_until_the_next_version(self):
         self.commit({'sql/a.sql': '2'})
@@ -247,11 +265,27 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, 'upload failed'):
             self.publish(fail=True)
         self.assertIn('v1.1.1', self.tags_on_origin())
+        tagged = release.commit_of('HEAD')
+        for files in ({'README.md': '2'}, {'sql/a.sql': '3'}):
+            self.commit(files)
+            with self.assertRaisesRegex(release.ReleaseError, f'v1.1.1 has no .* of commit {tagged[:10]}'):
+                self.publish()
+        self.assertEqual(self.created, [])
+        self.api.main = release.commit_of('HEAD')
+        self.git('checkout', '-q', tagged)
         self.assertIn('Released gtfs 1.1.1', self.publish())
-        self.api.releases.discard('v1.1.1')
-        self.commit({'README.md': '2'})
-        self.assertIn('::warning::v1.1.1 has no GitHub release', self.publish())
-        self.assertEqual(len(self.created), 1)
+        self.assertEqual(self.created[0][:2], ('v1.1.1', 'v1.1.0'), 'notes start at the previous release')
+        self.git('checkout', '-q', '-')
+        self.assertIn('Released gtfs 1.1.2', self.publish())
+
+    def test_binaries_of_another_commit_stop_before_the_tag(self):
+        self.commit({'sql/a.sql': '2'})
+        for self.built in (release.commit_of('HEAD~1')[:10], '', 'v1.1.0'):
+            with self.assertRaisesRegex(release.ReleaseError, 'not from this commit'):
+                self.publish()
+        self.assertEqual(self.tags_on_origin(), '')
+        self.built = 'v1.1.1'
+        self.assertIn('Released gtfs 1.1.1', self.publish())
 
     def test_an_older_run_leaves_the_release_to_the_newer_merge(self):
         self.commit({'sql/a.sql': '2'})
@@ -284,15 +318,37 @@ class ReleaseTests(unittest.TestCase):
         self.commit({'sql/a.sql': '2'})
         with self.assertRaisesRegex(release.ReleaseError, 'excluded_platforms: wasm_mvp'):
             self.plan()
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0')
         self.commit({release.DESCRIPTOR: descriptor('1.2')})
         with self.assertRaisesRegex(release.ReleaseError, 'not a version'):
             self.plan()
 
-    def test_duckdb_listing_another_commit_or_a_newer_version_stops(self):
-        for listed, message in ((descriptor('1.1.0', 'b' * 40), 'another commit'), (descriptor('1.3.0'), 'newer than')):
-            self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = listed
-            with self.assertRaisesRegex(release.ReleaseError, message):
-                self.submit()
+    def test_a_setting_changed_here_is_submitted(self):
+        old, new = '  excluded_platforms: wasm_mvp\n', '  excluded_platforms: wasm_eh\n'
+        self.commit({release.DESCRIPTOR: descriptor('1.1.0', extra=old)})
+        self.publish()
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.1', extra=old)
+        self.commit({release.DESCRIPTOR: descriptor('1.1.0', extra=new)})
+        self.assertIn('releases gtfs 1.1.2', self.plan())
+        self.publish()
+        self.assertIn('Submitted gtfs 1.1.2', self.submit())
+        self.assertIn(new, self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR])
+
+    def test_duckdb_listing_another_commit_warns_and_a_newer_version_stops(self):
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0', 'b' * 40)
+        self.assertIn('::warning::DuckDB lists gtfs 1.1.0 at another commit', self.submit())
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.3.0')
+        with self.assertRaisesRegex(release.ReleaseError, 'newer than'):
+            self.submit()
+
+    def test_a_token_that_could_not_be_checked_is_not_called_expired(self):
+        for stderr, message in (
+            ('gh: Bad credentials (HTTP 401)', 'expired'),
+            ('connection reset', 'could not be checked'),
+        ):
+            failed = subprocess.CompletedProcess([], 1, '', stderr)
+            with mock.patch.dict(os.environ, {release.TOKEN: 'x'}), mock.patch('subprocess.run', return_value=failed):
+                self.assertIn(message, release.token_problem())
 
 
 class RepositoryTests(unittest.TestCase):

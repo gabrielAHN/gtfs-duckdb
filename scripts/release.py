@@ -9,8 +9,9 @@ The `release` job of .github/workflows/MainDistributionPipeline.yml runs this af
 
 A merge is released when it changes something users get: SHIPPED below, or the text of community/description.yml. The
 version is `version` in community/description.yml when that is newer than the last release, else the next patch version.
-Other merges (README, tests, CI) release nothing. Every step first looks at what exists, so a failed or cancelled job can
-be run again, and the next merge picks up what an earlier one left.
+Other merges (README, tests, CI) release nothing. Every step first looks at what exists, so a failed job can be run again,
+and the next merge submits what an earlier one could not. A tag without its GitHub release stops later runs until the job
+that made the tag is run again, because only that run has the binaries.
 
 The descriptor sent to DuckDB is community/description.yml with `version` and `ref` set from the tag, because a commit
 cannot contain its own hash.
@@ -43,7 +44,7 @@ DESCRIPTOR = 'community/description.yml'
 FUNCTIONS = 'community/docs/function_descriptions.csv'
 UPSTREAM_DESCRIPTOR = 'extensions/gtfs/description.yml'
 UPSTREAM_FUNCTIONS = 'extensions/gtfs/docs/function_descriptions.csv'
-SHIPPED = ['sql', 'src', 'CMakeLists.txt', 'extension_config.cmake', 'vcpkg.json', FUNCTIONS]
+SHIPPED = ['sql', 'src', 'CMakeLists.txt', 'Makefile', 'extension_config.cmake', 'vcpkg.json', FUNCTIONS]
 
 BOT = ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com']
 TOKEN = 'COMMUNITY_EXTENSIONS_TOKEN'
@@ -140,8 +141,11 @@ def settings(descriptor):
 # What this commit releases
 
 
-def last_tag():
+def last_tag(before=None):
+    """The newest version tag of this history, or the newest one older than the tag `before`."""
     tags = [tag for tag in git('tag', '--merged', 'HEAD').split() if re.fullmatch(r'v\d+\.\d+\.\d+', tag)]
+    if before:
+        tags = [tag for tag in tags if parse(tag) < parse(before)]
     if not tags:
         raise ReleaseError('No vX.Y.Z tag is reachable from this commit. Is the checkout complete (fetch-depth: 0)?')
     return max(tags, key=parse)
@@ -176,9 +180,11 @@ def community_files(revision, version, listed):
     """The two files of the community pull request, and the number of functions described."""
     descriptor = git('show', f'{revision}:{DESCRIPTOR}')
     functions = git('show', f'{revision}:{FUNCTIONS}')
-    lost = [line.strip() for line in settings(listed) if line not in settings(descriptor)]
-    if lost:
-        raise ReleaseError(f"DuckDB's descriptor has settings that {DESCRIPTOR} lacks; add them first: {lost}")
+    # Settings DuckDB's maintainers added themselves: in neither this descriptor nor the one of the version they list.
+    ours = settings(descriptor) + settings(git('show', f'v{field(listed, "version")}:{DESCRIPTOR}'))
+    added = [line.strip() for line in settings(listed) if line not in ours]
+    if added:
+        raise ReleaseError(f"DuckDB's descriptor has settings that {DESCRIPTOR} lacks; add them first: {added}")
     rows = list(csv.reader(io.StringIO(functions)))
     if rows[0] != ['function', 'description', 'comment', 'example'] or len(rows) < 2:
         raise ReleaseError(f'{FUNCTIONS} has no rows or an unexpected header.')
@@ -220,7 +226,7 @@ def release_notes(version):
     return section.group(1).strip() + '\n' if section and section.group(1).strip() else None
 
 
-def release_assets(repository, output):
+def release_assets(repository, output, tag):
     """The native binaries of the staged repository under their release names, and SHA256SUMS."""
     entries = json.loads((repository / 'manifest.json').read_text())['artifacts']
     native = sorted((entry for entry in entries if entry['target'] == 'native'), key=lambda entry: entry['path'])
@@ -231,6 +237,9 @@ def release_assets(repository, output):
         data = (repository / entry['path']).read_bytes()
         if hashlib.sha256(data).hexdigest() != entry['sha256']:
             raise ReleaseError(f'{entry["path"]} does not match manifest.json.')
+        built = entry['extension_version']  # the commit, or the tag when the whole run is repeated after tagging
+        if built != tag and not (len(built) >= 7 and commit_of('HEAD').startswith(built)):
+            raise ReleaseError(f'{entry["path"]} was built from {built}, not from this commit.')
         asset = output / f'gtfs-{entry["version"]}-{entry["platform"]}.duckdb_extension.gz'
         asset.write_bytes(data)
         assets.append(asset)
@@ -253,31 +262,40 @@ def create_release(tag, previous, assets, notes, folder):
     return done.stdout.strip()
 
 
+def has_release(api, tag):
+    try:
+        api(f'repos/{SOURCE}/releases/tags/{tag}')
+        return True
+    except GitHubError as error:
+        if error.status != 404:
+            raise
+        return False
+
+
 def publish(api, args, create=create_release):
-    if superseded(api):
-        return 'A newer merge is on main; its run makes the release.'
-    previous = last_tag()
-    version, why = next_version(previous, listed_descriptor(api))
-    tag = f'v{version}' if version else previous
-    if version:
+    tag = last_tag()
+    finish = not has_release(api, tag)  # an earlier attempt pushed the tag and then failed
+    if finish and commit_of(tag) != commit_of('HEAD'):
+        commit = commit_of(tag)[:10]
+        raise ReleaseError(
+            f'{tag} has no GitHub release. Re-run the failed release job of commit {commit}, then this one.'
+        )
+    if not finish:
+        if superseded(api):
+            return 'A newer merge is on main; its run makes the release.'
+        version, why = next_version(tag, listed_descriptor(api))
+        if version is None:
+            return f'No release: {why}.'
+        tag = f'v{version}'
         if git('ls-remote', '--tags', 'origin', f'refs/tags/{tag}').strip():
             raise ReleaseError(f'Tag {tag} already exists on another commit. Set a newer version in {DESCRIPTOR}.')
-    else:
-        try:
-            api(f'repos/{SOURCE}/releases/tags/{tag}')
-            return f'No release: {why}.'
-        except GitHubError as error:
-            if error.status != 404:
-                raise
-        if commit_of(tag) != commit_of('HEAD'):
-            return f'::warning::{tag} has no GitHub release, and this run has the binaries of a later commit.'
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        assets = release_assets(args.repository, folder)
-        if version:
-            git(*BOT, 'tag', '-a', tag, '-m', f'GTFS DuckDB {version}')
+        assets = release_assets(args.repository, folder, tag)
+        if not finish:
+            git(*BOT, 'tag', '-a', tag, '-m', f'GTFS DuckDB {tag[1:]}')
             git('push', 'origin', f'refs/tags/{tag}')
-        url = create(tag, previous, assets, release_notes(tag[1:]), folder)
+        url = create(tag, last_tag(before=tag), assets, release_notes(tag[1:]), folder)
     return f'Released gtfs {tag[1:]}: {url}'
 
 
@@ -289,7 +307,9 @@ def token_problem():
     env = dict(os.environ, GH_TOKEN=token)
     done = subprocess.run(['gh', 'api', '-i', 'user'], capture_output=True, text=True, env=env)
     if done.returncode:
-        return f'{TOKEN} is expired or revoked.'
+        if '(HTTP 401)' in done.stderr:
+            return f'{TOKEN} is expired or revoked.'
+        return f'{TOKEN} could not be checked: {done.stderr.strip()[:200]}'
     header = re.search(r'^x-oauth-scopes:(.*)$', done.stdout, re.M | re.I)
     scopes = {scope.strip() for scope in header.group(1).split(',')} if header else set()
     if not scopes & {'repo', 'public_repo'} or 'workflow' not in scopes:
@@ -337,14 +357,18 @@ def submit(api, args, problem=token_problem):
         raise ReleaseError(f'DuckDB lists gtfs {old}, newer than {version}.')
     if old == version:
         if field(listed, 'ref') != commit_of(tag):
-            raise ReleaseError(f'DuckDB lists gtfs {version} at another commit than {tag}.')
+            return f'::warning::DuckDB lists gtfs {version} at another commit than {tag}.'
         return f'::warning::{problem} {TOKEN_HELP}' if problem else f'DuckDB already lists gtfs {version}.'
     files, functions = community_files(tag, version, listed)
     title, body = f'Update gtfs to {version}', pull_request_body(version, old, functions)
 
     pulls = api(f'repos/{UPSTREAM}/pulls?state=all&sort=created&direction=desc&head={FORK.split("/")[0]}:{BRANCH}')
     current = next((pull for pull in pulls if pull['state'] == 'open'), None)
-    if current and all(upstream_file(api, FORK, path, BRANCH) == files[path] for path in files):
+    # Once the branch has this version, leave it alone: a maintainer may have edited it since.
+    pushed = upstream_file(api, FORK, UPSTREAM_DESCRIPTOR, BRANCH) if current else None
+    pushed = bool(pushed) and field(pushed, 'version') == version
+    stale = current and current['title'] != title and re.fullmatch(r'Update gtfs to [\d.]+', current['title'])
+    if pushed and not stale:
         return f'The pull request for gtfs {version} is open: {current["html_url"]}'
     if not current and pulls and pulls[0]['title'] == title:
         if pulls[0]['merged_at']:
@@ -352,7 +376,8 @@ def submit(api, args, problem=token_problem):
         return f'::warning::DuckDB closed the pull request for gtfs {version} without merging: {pulls[0]["html_url"]}'
     if problem:
         raise ReleaseError(f'gtfs {version} is not submitted to DuckDB. {problem} {TOKEN_HELP}')
-    push_branch(api, base, files, title)
+    if not pushed:
+        push_branch(api, base, files, title)
     if current:
         api(f'repos/{UPSTREAM}/pulls/{current["number"]}', 'PATCH', dict(title=title, body=body))
         return f'Updated the open pull request to gtfs {version}: {current["html_url"]}'
