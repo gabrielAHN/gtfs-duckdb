@@ -218,6 +218,22 @@ class ReleaseTests(unittest.TestCase):
             self.git('reset', '-q', '--hard', 'HEAD~1')
         self.assertEqual((self.created, self.tags_on_origin()), ([], ''))
 
+    def test_a_maintainer_or_a_wrapped_description_is_not_a_build_setting(self):
+        people = '  maintainers:\n    - gabrielAHN\n'
+        for text in (
+            descriptor('1.1.0', extra=people + '    - someone\n'),
+            descriptor('1.1.0', extra='  license: MIT\n'),
+            descriptor('1.1.0', words='One line\n    and another.'),
+        ):
+            self.commit({release.DESCRIPTOR: text})
+            self.assertIn(
+                "releases nothing: nothing `INSTALL gtfs` gives has changed since v1.1.0. It sends", self.plan()
+            )
+            self.assertIn('Submitted "Update gtfs docs"', self.submit())
+            self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.commit({release.DESCRIPTOR: descriptor('1.1.0', extra=people + '  excluded_platforms: wasm_mvp\n')})
+        self.assertIn('releases gtfs 1.1.1', self.plan())
+
     def test_new_text_joins_the_open_pull_request_of_the_same_version(self):
         self.commit({'sql/a.sql': '2'})
         self.publish()

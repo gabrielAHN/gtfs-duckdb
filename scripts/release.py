@@ -135,10 +135,15 @@ def with_release(descriptor, version, ref):
     return head + docs
 
 
-def settings(descriptor):
-    """The lines that steer DuckDB's build, such as excluded_platforms."""
-    lines = split(descriptor)[0].splitlines()
-    return [line for line in lines if line.strip() and not re.match(r'  (description|version|ref):', line)]
+def settings(descriptor, skipped='description|version|ref'):
+    """The lines for DuckDB's build, such as excluded_platforms: all but the `skipped` keys and their indented lines."""
+    head = re.sub(rf'^  ({skipped}):.*\n((    |  - ).*\n)*', '', split(descriptor)[0], flags=re.M)
+    return [line for line in head.splitlines() if line.strip()]
+
+
+def build_settings(descriptor):
+    """`settings` without what only describes the extension, which needs no new version."""
+    return settings(descriptor, 'description|version|ref|license|maintainers')
 
 
 # What this commit releases
@@ -161,9 +166,9 @@ def commit_of(revision):
 def shipped_changes(tag, listed):
     """Files changed since `tag` that users get. `listed` is DuckDB's descriptor."""
     changed = git('diff', '--name-only', tag, 'HEAD', '--', *SHIPPED).split('\n')[:-1]
-    if settings(git('show', f'HEAD:{DESCRIPTOR}')) not in (
-        settings(git('show', f'{tag}:{DESCRIPTOR}')),
-        settings(listed),
+    if build_settings(git('show', f'HEAD:{DESCRIPTOR}')) not in (
+        build_settings(git('show', f'{tag}:{DESCRIPTOR}')),
+        build_settings(listed),
     ):
         changed.append(DESCRIPTOR)
     return changed
