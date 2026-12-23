@@ -7,9 +7,11 @@ The `release` job of .github/workflows/MainDistributionPipeline.yml runs this af
   release.py publish --repository DIR  tag the commit and create the GitHub release from the tested binaries
   release.py submit                    open, or update, the pull request to duckdb/community-extensions
 
-A merge is released when it changes something users get: SHIPPED below, or the text of community/description.yml. The
-version is `version` in community/description.yml when that is newer than the last release, else the next patch version.
-Other merges (README, tests, CI) release nothing. Every step first looks at what exists, so a failed job can be run again,
+A merge is released when it changes what `INSTALL gtfs` gives: SHIPPED below, or a build setting in
+community/description.yml. The version is `version` in community/description.yml when that is newer than the last release,
+else the next patch version. A merge that only changes the text of DuckDB's page (function_descriptions.csv, or the
+description and docs of community/description.yml) sends DuckDB that text for the version it has, without a new one.
+Other merges (README, tests, CI) do neither. Every step first looks at what exists, so a failed job can be run again,
 and the next merge submits what an earlier one could not. A tag without its GitHub release stops later runs until the job
 that made the tag is run again, because only that run has the binaries.
 
@@ -39,12 +41,13 @@ SOURCE = os.environ.get('GITHUB_REPOSITORY') or 'gabrielAHN/gtfs-duckdb'
 UPSTREAM = 'duckdb/community-extensions'
 FORK = 'gabrielAHN/community-extensions'
 BRANCH = 'update-gtfs'
+DOCS_TITLE = 'Update gtfs docs'
 
 DESCRIPTOR = 'community/description.yml'
 FUNCTIONS = 'community/docs/function_descriptions.csv'
 UPSTREAM_DESCRIPTOR = 'extensions/gtfs/description.yml'
 UPSTREAM_FUNCTIONS = 'extensions/gtfs/docs/function_descriptions.csv'
-SHIPPED = ['sql', 'src', 'CMakeLists.txt', 'Makefile', 'extension_config.cmake', 'vcpkg.json', FUNCTIONS]
+SHIPPED = ['sql', 'src', 'CMakeLists.txt', 'Makefile', 'extension_config.cmake', 'vcpkg.json']
 
 BOT = ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com']
 TOKEN = 'COMMUNITY_EXTENSIONS_TOKEN'
@@ -158,8 +161,10 @@ def commit_of(revision):
 def shipped_changes(tag, listed):
     """Files changed since `tag` that users get. `listed` is DuckDB's descriptor."""
     changed = git('diff', '--name-only', tag, 'HEAD', '--', *SHIPPED).split('\n')[:-1]
-    now = with_release(git('show', f'HEAD:{DESCRIPTOR}'), '0', '0')
-    if now not in (with_release(git('show', f'{tag}:{DESCRIPTOR}'), '0', '0'), with_release(listed, '0', '0')):
+    if settings(git('show', f'HEAD:{DESCRIPTOR}')) not in (
+        settings(git('show', f'{tag}:{DESCRIPTOR}')),
+        settings(listed),
+    ):
         changed.append(DESCRIPTOR)
     return changed
 
@@ -171,15 +176,15 @@ def next_version(tag, listed):
     if declared > last:
         return text(declared), f'{DESCRIPTOR} sets version {text(declared)}'
     if not changed:
-        return None, f'nothing users get has changed since {tag}'
+        return None, f'nothing `INSTALL gtfs` gives has changed since {tag}'
     names = ', '.join(changed[:3]) + (f' and {len(changed) - 3} more' if len(changed) > 3 else '')
     return text((last[0], last[1], last[2] + 1)), f'changed since {tag}: {names}'
 
 
-def community_files(revision, version, listed):
-    """The two files of the community pull request, and the number of functions described."""
-    descriptor = git('show', f'{revision}:{DESCRIPTOR}')
-    functions = git('show', f'{revision}:{FUNCTIONS}')
+def community_files(version, ref, listed):
+    """The two files DuckDB should have for `version` at commit `ref`, and the number of functions described."""
+    descriptor = git('show', f'HEAD:{DESCRIPTOR}')
+    functions = git('show', f'HEAD:{FUNCTIONS}')
     # Settings DuckDB's maintainers added themselves: in neither this descriptor nor the one of the version they list.
     ours, tag = settings(descriptor), f'v{field(listed, "version")}'
     if git('tag', '--list', tag).strip():
@@ -191,7 +196,7 @@ def community_files(revision, version, listed):
     if rows[0] != ['function', 'description', 'comment', 'example'] or len(rows) < 2:
         raise ReleaseError(f'{FUNCTIONS} has no rows or an unexpected header.')
     files = {
-        UPSTREAM_DESCRIPTOR: with_release(descriptor, version, commit_of(revision)),
+        UPSTREAM_DESCRIPTOR: with_release(descriptor, version, ref),
         UPSTREAM_FUNCTIONS: functions,
     }
     return files, len(rows) - 1
@@ -202,6 +207,21 @@ def listed_descriptor(api, ref='main'):
     if listed is None:
         raise ReleaseError(f'{UPSTREAM} has no {UPSTREAM_DESCRIPTOR}.')
     return listed
+
+
+def files_at(api, ref):
+    """The two gtfs files of DuckDB's repository at `ref`."""
+    return {path: upstream_file(api, UPSTREAM, path, ref) for path in (UPSTREAM_DESCRIPTOR, UPSTREAM_FUNCTIONS)}
+
+
+def edited_there(files):
+    """Whether a file has text that no commit here ever had: someone at DuckDB edited it, so do not write over it."""
+    unversioned = lambda descriptor: with_release(descriptor, '0', '0')
+    for source, path, clean in ((DESCRIPTOR, UPSTREAM_DESCRIPTOR, unversioned), (FUNCTIONS, UPSTREAM_FUNCTIONS, str)):
+        commits = git('log', '--full-history', '--diff-filter=d', '--format=%H', 'HEAD', '--', source).split()
+        if files[path] is not None and clean(files[path]) not in {clean(git('show', f'{c}:{source}')) for c in commits}:
+            return True
+    return False
 
 
 def superseded(api):
@@ -221,8 +241,10 @@ def plan(api, args):
     listed = listed_descriptor(api)
     version, why = next_version(last_tag(), listed)
     if version is None:
-        return f'Merging this releases nothing: {why}.'
-    community_files('HEAD', version, listed)
+        text_changed = git('diff', '--name-only', 'HEAD^1', 'HEAD', '--', DESCRIPTOR, FUNCTIONS).strip()
+        page = " It sends DuckDB the new text for gtfs's page." if text_changed else ''
+        return f'Merging this releases nothing: {why}.{page}'
+    community_files(version, commit_of('HEAD'), listed)
     return f'Merging this releases gtfs {version} and submits it to DuckDB ({why}).'
 
 
@@ -341,6 +363,15 @@ def push_branch(api, base, files, message):
         api(f'repos/{FORK}/git/refs/heads/{BRANCH}', 'PATCH', dict(sha=commit, force=True))
 
 
+def docs_pull_request_body(version, functions):
+    return f"""Updates the text on the `gtfs` page. The version stays {version} and `ref` is unchanged, so there is nothing to build.
+
+`description.yml` and `function_descriptions.csv` now match https://github.com/{SOURCE}/tree/main/community, which describes the {functions} functions `LOAD gtfs` registers.
+
+Opened by the [release job](https://github.com/{SOURCE}/blob/main/.github/workflows/MainDistributionPipeline.yml) of {SOURCE}.
+"""
+
+
 def pull_request_body(version, old, functions):
     return f"""Updates `gtfs` from {old} to {version}: https://github.com/{SOURCE}/releases/tag/v{version}
 
@@ -368,32 +399,46 @@ def submit(api, args, problem=token_problem):
     if old == version:
         if field(listed, 'ref') != commit_of(tag):
             return f'::warning::DuckDB lists gtfs {version} at another commit than {tag}.'
-        return f'::warning::{problem} {TOKEN_HELP}' if problem else f'DuckDB already lists gtfs {version}.'
-    files, functions = community_files(tag, version, listed)
+        theirs = files_at(api, base)
+        if edited_there(theirs):
+            return "::warning::DuckDB edited gtfs's files. Copy the edit into community/; until then text changes stay here."
+    files, functions = community_files(version, commit_of(tag), listed)
     title, body = f'Update gtfs to {version}', pull_request_body(version, old, functions)
+    if old == version:
+        if theirs == files:
+            return f'::warning::{problem} {TOKEN_HELP}' if problem else f'DuckDB already lists gtfs {version}.'
+        title, body = DOCS_TITLE, docs_pull_request_body(version, functions)
 
     pulls = api(f'repos/{UPSTREAM}/pulls?state=all&sort=created&direction=desc&head={FORK.split("/")[0]}:{BRANCH}')
+    last = pulls[0] if pulls else None
     current = next((pull for pull in pulls if pull['state'] == 'open'), None)
-    # Once the branch has this version, leave it alone: a maintainer may have edited it since.
-    pushed = upstream_file(api, FORK, UPSTREAM_DESCRIPTOR, BRANCH) if current else None
-    pushed = bool(pushed) and field(pushed, 'version') == version
-    stale = current and current['title'] != title and re.fullmatch(r'Update gtfs to [\d.]+', current['title'])
-    if pushed and not stale:
-        return f'The pull request for gtfs {version} is open: {current["html_url"]}'
-    if not current and pulls and pulls[0]['title'] == title:
-        if pulls[0]['merged_at']:
-            return f'DuckDB just merged gtfs {version}: {pulls[0]["html_url"]}'
-        return f'::warning::DuckDB closed the pull request for gtfs {version} without merging: {pulls[0]["html_url"]}'
+    if current:
+        proposed = files_at(api, f'refs/pull/{current["number"]}/head')
+        same_version = field(proposed[UPSTREAM_DESCRIPTOR], 'version') == version
+        pushed = proposed == files or (same_version and edited_there(proposed))
+        # Only replace a title this job wrote.
+        rename = current['title'] != title and re.fullmatch(rf'Update gtfs to [\d.]+|{DOCS_TITLE}', current['title'])
+        if pushed and not rename:
+            edited = '' if proposed == files else ' It was edited there, so this run leaves it alone.'
+            return f'The pull request for gtfs {version} is open: {current["html_url"]}.{edited}'
+    elif last and last['title'] == title:
+        # A documentation title repeats, so also compare what was proposed.
+        if title != DOCS_TITLE or files_at(api, f'refs/pull/{last["number"]}/head') == files:
+            if last['merged_at']:
+                return f'DuckDB just merged "{title}": {last["html_url"]}'
+            return f'::warning::DuckDB closed "{title}" without merging: {last["html_url"]}'
     if problem:
-        raise ReleaseError(f'gtfs {version} is not submitted to DuckDB. {problem} {TOKEN_HELP}')
+        raise ReleaseError(f'"{title}" is not submitted to DuckDB. {problem} {TOKEN_HELP}')
+    if not current:
+        push_branch(api, base, files, title)
+        head = f'{FORK.split("/")[0]}:{BRANCH}'
+        pull = api(f'repos/{UPSTREAM}/pulls', 'POST', dict(title=title, body=body, head=head, base='main'))
+        return f'Submitted "{title}" to DuckDB: {pull["html_url"]}'
     if not pushed:
         push_branch(api, base, files, title)
-    if current:
+    if rename or not same_version:
         api(f'repos/{UPSTREAM}/pulls/{current["number"]}', 'PATCH', dict(title=title, body=body))
-        return f'Updated the open pull request to gtfs {version}: {current["html_url"]}'
-    head = f'{FORK.split("/")[0]}:{BRANCH}'
-    pull = api(f'repos/{UPSTREAM}/pulls', 'POST', dict(title=title, body=body, head=head, base='main'))
-    return f'Submitted gtfs {version} to DuckDB: {pull["html_url"]}'
+    return f'Updated the open pull request, "{title}": {current["html_url"]}'
 
 
 def main(argv=None):

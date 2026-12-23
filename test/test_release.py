@@ -59,7 +59,10 @@ class FakeGitHub:
             return self.pulls
         found = None
         if '/contents/' in path:
-            repository, name = path[len('repos/') :].split('?')[0].split('/contents/')
+            name, ref = path[len('repos/') :].split('?ref=')
+            repository, name = name.split('/contents/')
+            if ref == 'refs/pull/7/head':
+                repository = release.FORK
             content = self.files.get((repository, name))
             found = content and {'content': base64.b64encode(content.encode()).decode()}
         elif '/releases/tags/' in path:
@@ -93,6 +96,7 @@ class ReleaseTests(unittest.TestCase):
         self.git('tag', 'main-latest')
         self.api = FakeGitHub()
         self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0', release.commit_of('v1.1.0'))
+        self.api.files[release.UPSTREAM, release.UPSTREAM_FUNCTIONS] = CSV
         self.created = []
         self.built = None  # what the staged binaries report as their version; None means HEAD
 
@@ -167,7 +171,7 @@ class ReleaseTests(unittest.TestCase):
             self.created, [('v1.1.1', 'v1.1.0', ['gtfs-v2.0.0-osx_arm64.duckdb_extension.gz', 'SHA256SUMS'], None)]
         )
         self.assertIn('refs/tags/v1.1.1^{}', self.tags_on_origin())
-        self.assertIn('Submitted gtfs 1.1.1 to DuckDB: new-pull', self.submit())
+        self.assertIn('Submitted "Update gtfs to 1.1.1" to DuckDB: new-pull', self.submit())
         self.assertEqual(self.writes(), OPENED)
         self.assertEqual(
             {
@@ -187,21 +191,85 @@ class ReleaseTests(unittest.TestCase):
             {path.split('/git/')[0] for _m, path, _b in self.api.writes if '/git/' in path}, {f'repos/{release.FORK}'}
         )
 
-    def test_changed_comments_or_page_text_are_released(self):
-        for files in (
-            {release.FUNCTIONS: CSV + 'h,H.,H.,SELECT h();\n'},
-            {release.DESCRIPTOR: descriptor('1.1.0', words='New.')},
+    def test_changed_comments_or_page_text_go_to_duckdb_without_a_version(self):
+        tagged = release.commit_of('v1.1.0')
+        for files, path, expected in (
+            ({release.FUNCTIONS: CSV.replace('Note.', 'N.')}, release.UPSTREAM_FUNCTIONS, CSV.replace('Note.', 'N.')),
+            (
+                {release.DESCRIPTOR: descriptor('1.1.0', words='New.')},
+                release.UPSTREAM_DESCRIPTOR,
+                descriptor('1.1.0', tagged, words='New.'),
+            ),
         ):
+            self.api.writes = []
             self.commit(files)
             self.assertIn(
-                f'releases gtfs 1.1.1 and submits it to DuckDB (changed since v1.1.0: {next(iter(files))}', self.plan()
+                "releases nothing: nothing `INSTALL gtfs` gives has changed since v1.1.0. It sends", self.plan()
             )
+            self.assertIn('No release', self.publish())
+            with self.assertRaisesRegex(
+                release.ReleaseError, '"Update gtfs docs" is not submitted to DuckDB. NO TOKEN'
+            ):
+                self.submit('NO TOKEN')
+            self.assertIn('Submitted "Update gtfs docs" to DuckDB: new-pull', self.submit())
+            self.assertEqual(self.writes(), OPENED)
+            self.assertEqual(self.api.files[release.FORK, path], expected)
+            self.assertIn('The version stays 1.1.0', self.api.writes[-1][2]['body'])
             self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.assertEqual((self.created, self.tags_on_origin()), ([], ''))
 
-    def test_page_text_duckdb_already_has_is_not_a_change(self):
-        self.commit({release.DESCRIPTOR: descriptor('1.1.0', words='New.')})
-        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0', words='New.')
+    def test_new_text_joins_the_open_pull_request_of_the_same_version(self):
+        self.commit({'sql/a.sql': '2'})
+        self.publish()
+        self.submit()
+        tagged = release.commit_of('v1.1.1')
+        self.api.pulls, self.api.branch, self.api.writes = [pull()], True, []
+        self.commit({release.FUNCTIONS: CSV.replace('Note.', 'N.')})
+        self.assertIn('No release', self.publish())
+        self.assertIn('Updated the open pull request, "Update gtfs to 1.1.1": old-pull', self.submit())
+        self.assertEqual(self.writes(), ['trees', 'commits', release.BRANCH], 'title and description stay')
+        self.assertEqual(self.api.files[release.FORK, release.UPSTREAM_FUNCTIONS], CSV.replace('Note.', 'N.'))
+        self.assertEqual(self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR], descriptor('1.1.1', tagged))
+        self.api.writes = []
+        self.commit({'README.md': '2'})
+        self.assertIn('is open: old-pull', self.submit())
+        self.assertEqual((self.writes(), len(self.created)), ([], 1))
+
+    def test_a_release_takes_over_an_open_text_pull_request(self):
+        self.commit({release.FUNCTIONS: CSV.replace('Note.', 'N.')})
+        self.submit()
+        self.api.pulls, self.api.branch, self.api.writes = [pull(title=release.DOCS_TITLE)], True, []
+        self.commit({'sql/a.sql': '2'})
+        self.publish()
+        self.assertIn('Updated the open pull request, "Update gtfs to 1.1.1"', self.submit())
+        self.assertEqual(self.api.writes[-1][2]['title'], 'Update gtfs to 1.1.1')
+
+    def test_a_closed_text_pull_request_is_not_opened_again_until_the_text_changes(self):
+        self.commit({release.FUNCTIONS: CSV.replace('Note.', 'N.')})
+        self.submit()
+        self.api.pulls, self.api.writes = [pull('closed', title=release.DOCS_TITLE)], []
+        self.commit({'README.md': '2'})
+        self.assertIn('::warning::DuckDB closed "Update gtfs docs" without merging', self.submit())
+        self.assertEqual(self.writes(), [])
+        self.commit({release.FUNCTIONS: CSV.replace('Note.', 'M.')})
+        self.assertIn('Submitted "Update gtfs docs"', self.submit())
+
+    def test_text_duckdb_edited_is_not_written_over(self):
+        for path, edit in (
+            (release.UPSTREAM_FUNCTIONS, 'h,H.,H.,SELECT h();\n'),
+            (release.UPSTREAM_DESCRIPTOR, '# x\n'),
+        ):
+            before = self.api.files[release.UPSTREAM, path]
+            self.api.files[release.UPSTREAM, path] += edit
+            self.commit({release.FUNCTIONS: CSV.replace('Note.', edit[0])})
+            self.assertIn("::warning::DuckDB edited gtfs's files", self.submit())
+            self.api.files[release.UPSTREAM, path] = before
+        added = descriptor('1.1.0', release.commit_of('v1.1.0'), extra='  excluded_platforms: wasm_mvp\n')
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = added
+        self.commit({'README.md': '2'})
         self.assertIn('releases nothing', self.plan())
+        self.assertIn("::warning::DuckDB edited gtfs's files", self.submit())
+        self.assertEqual(self.writes(), [])
 
     def test_a_version_set_in_the_descriptor_is_used_with_its_changelog_section(self):
         self.commit({'sql/a.sql': '2', release.DESCRIPTOR: descriptor('1.2.0')})
@@ -223,11 +291,13 @@ class ReleaseTests(unittest.TestCase):
         self.api.pulls, self.api.branch, self.api.writes = [pull()], True, []
         self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR] += '# a maintainer edit\n'
         self.commit({'README.md': '2'})
-        self.assertIn('is open: old-pull', self.submit())
+        self.assertIn('is open: old-pull. It was edited there', self.submit())
+        self.commit({release.FUNCTIONS: CSV.replace('Note.', 'N.')})
+        self.assertIn('is open: old-pull. It was edited there', self.submit())
         self.assertEqual(self.writes(), [], 'edits on the open pull request stay')
         self.commit({'sql/a.sql': '3'})
         self.publish()
-        self.assertIn('Updated the open pull request to gtfs 1.1.2: old-pull', self.submit())
+        self.assertIn('Updated the open pull request, "Update gtfs to 1.1.2": old-pull', self.submit())
         self.assertEqual([method for method, _path, _body in self.api.writes], ['POST', 'POST', 'PATCH', 'PATCH'])
         self.assertEqual(self.api.writes[-1][1], f'repos/{release.UPSTREAM}/pulls/7')
         self.assertEqual(self.api.writes[-1][2]['title'], 'Update gtfs to 1.1.2')
@@ -248,7 +318,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.writes(), [])
         self.commit({'sql/a.sql': '3'})
         self.publish()
-        self.assertIn('Submitted gtfs 1.1.2', self.submit())
+        self.assertIn('Submitted "Update gtfs to 1.1.2"', self.submit())
 
     def test_without_a_token_the_release_fails_to_submit_and_a_rerun_completes_it(self):
         self.assertIn('::warning::NO TOKEN', self.submit('NO TOKEN'))
@@ -258,7 +328,7 @@ class ReleaseTests(unittest.TestCase):
             self.submit('NO TOKEN')
         self.assertEqual(self.writes(), [])
         self.assertIn('No release', self.publish())
-        self.assertIn('Submitted gtfs 1.1.1', self.submit())
+        self.assertIn('Submitted "Update gtfs to 1.1.1"', self.submit())
 
     def test_a_rerun_finishes_a_release_that_was_only_tagged(self):
         self.commit({'sql/a.sql': '2'})
@@ -342,7 +412,7 @@ class ReleaseTests(unittest.TestCase):
         self.commit({release.DESCRIPTOR: descriptor('1.1.0', extra=new)})
         self.assertIn('releases gtfs 1.1.2', self.plan())
         self.publish()
-        self.assertIn('Submitted gtfs 1.1.2', self.submit())
+        self.assertIn('Submitted "Update gtfs to 1.1.2"', self.submit())
         self.assertIn(new, self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR])
 
     def test_a_listed_version_without_a_tag_does_not_stop_a_release(self):
@@ -371,7 +441,7 @@ class RepositoryTests(unittest.TestCase):
     def test_this_repositorys_descriptor_and_functions_can_be_submitted(self):
         listed = (ROOT / release.DESCRIPTOR).read_text()
         with mock.patch.object(release, 'git', self.read):
-            files, functions = release.community_files('HEAD', '9.9.9', listed)
+            files, functions = release.community_files('9.9.9', 'f' * 40, listed)
         submitted = files[release.UPSTREAM_DESCRIPTOR]
         self.assertEqual((release.field(submitted, 'version'), release.field(submitted, 'ref')), ('9.9.9', 'f' * 40))
         self.assertGreater(functions, 300)
