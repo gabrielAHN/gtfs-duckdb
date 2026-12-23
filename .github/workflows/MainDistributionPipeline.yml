@@ -152,3 +152,47 @@ jobs:
             --prerelease \
             --title "main (unsigned development build)" \
             --notes "Unsigned development repository built from ${GITHUB_SHA} on main. Loading it requires allowing unsigned extensions."
+
+  release-plan:
+    name: What merging releases
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py plan
+
+  release:
+    name: Release and submit to DuckDB
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test-artifacts, code-quality-check]
+    runs-on: ubuntu-24.04
+    environment: community-extensions
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: gtfs-unsigned-development-repository
+          path: build/staged-repository
+
+      - name: Tag and publish the release
+        run: python3 scripts/release.py publish --repository build/staged-repository
+
+      - name: Open or update the DuckDB community extensions pull request
+        env:
+          COMMUNITY_EXTENSIONS_TOKEN: ${{ secrets.COMMUNITY_EXTENSIONS_TOKEN }}
+        run: python3 scripts/release.py submit

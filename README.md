@@ -87,20 +87,24 @@ To serve locally built artifacts as an extension repository for GTFS Viz develop
 
 ## Releasing
 
-The current release is **1.1.0**. Each version is listed in [CHANGELOG.md](CHANGELOG.md).
+The current release is on the [releases page](https://github.com/gabrielAHN/gtfs-duckdb/releases/latest).
 
 GitHub Actions (`.github/workflows/MainDistributionPipeline.yml`) runs on pull requests, pushes to `main` and manual dispatch. It builds native binaries against DuckDB v2.0.0 and `wasm_eh`/`wasm_mvp` against DuckDB-WASM v1.4.3, runs the format checks and test suites, and uploads an unsigned development repository artifact. These artifacts are for testing only.
 
 Each push to `main` also republishes the unsigned development repository as `gtfs-extension-repository.tar.gz` on the moving [`main-latest`](https://github.com/gabrielAHN/gtfs-duckdb/releases/tag/main-latest) pre-release. GTFS Viz's deploy downloads it, checks the WASM files against the SHA-256 sums in its `manifest.json` and serves them from its own `/extensions/` path; because the build is unsigned, GTFS Viz enables unsigned loading only in that deploy build.
 
-Signed distribution goes through the [DuckDB community extensions](https://duckdb.org/community_extensions/documentation) repository, whose CI builds and signs every platform:
+Signed distribution goes through the [DuckDB community extensions](https://duckdb.org/community_extensions/documentation) repository, whose CI builds and signs every platform. Merging to `main` releases and submits there automatically:
 
-1. Merge to `main` and tag the merge commit `v1.1.0`, so built binaries report `v1.1.0` instead of a commit hash.
-2. Copy the merged commit SHA into `community/description.yml` (`repo.ref`); `extension.version` is `1.1.0`.
-3. Copy `community/docs/function_descriptions.csv` to `extensions/gtfs/docs/function_descriptions.csv` in the community repository. Its page generator joins that file on the function name to fill the description, comment and example of every function the page lists; a function missing from it shows NULL. `test/test_function_descriptions.py` fails when the file and the registered functions differ.
-4. Open a pull request to `duckdb/community-extensions` that sets the same `ref` and `version` in `extensions/gtfs/description.yml` (1.0.2 added that file in [#3494](https://github.com/duckdb/community-extensions/pull/3494)) and adds the file from step 3.
+1. A merge is released when it changes something users get: `sql/`, `src/`, the build files (`CMakeLists.txt`, `extension_config.cmake`, `vcpkg.json`), `community/docs/function_descriptions.csv` or the text of `community/description.yml`. A merge that changes only docs, tests or CI is not. The "What merging releases" check on each pull request says which it is, and the version.
+2. The version is the next patch version. For a minor or major version, set `version` in `community/description.yml` in the pull request and add a `## <version>` section to [CHANGELOG.md](CHANGELOG.md), which becomes the release notes. Without that section GitHub lists the merged pull requests.
+3. Once the tests pass on `main`, the `release` job (`scripts/release.py`) tags the merge commit, so the binaries DuckDB builds report `v<version>`, and creates the GitHub release with the tested native binaries.
+4. It then opens the pull request to `duckdb/community-extensions` with the `version`, the `ref` and `community/docs/function_descriptions.csv`, or updates it if an earlier release's is still open. Leave `ref` in `community/description.yml` alone: the job sets it in the copy it submits.
 
-Once it is merged and the community deploy has run, `INSTALL gtfs FROM community` installs the new version.
+The page generator joins `function_descriptions.csv` on the function name to fill the description, comment and example of every function the page lists; a function missing from it shows NULL. `test/test_function_descriptions.py` fails when the file and the registered functions differ.
+
+Once a DuckDB maintainer merges the pull request and their deploy has run, `INSTALL gtfs FROM community` installs the new version on the DuckDB release their CI builds for. The [extension page](https://duckdb.org/community_extensions/extensions/gtfs) follows when DuckDB merges its next docs update.
+
+The `release` job needs a [classic token](https://github.com/settings/tokens/new?scopes=public_repo,workflow&description=gtfs-duckdb%20releases) with the `public_repo` and `workflow` scopes, saved as `COMMUNITY_EXTENSIONS_TOKEN` in the `community-extensions` environment: `gh secret set COMMUNITY_EXTENSIONS_TOKEN --env community-extensions`. `workflow` is needed because the branch starts from DuckDB's latest `main`, which includes their workflow files. If the token is missing or expired, the job fails after the GitHub release; renew it and re-run the job.
 
 ## Updating DuckDB
 
