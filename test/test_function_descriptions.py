@@ -39,7 +39,8 @@ RAW_KEY_COLUMNS = {
     "stops": ["stop_id", "stop_name", "stop_lat", "stop_lon"],
     "pathways": ["pathway_id", "from_stop_id", "to_stop_id"],
 }
-INTERNAL_PREFIX = "Internal helper of PRAGMA gtfs_validate and gtfs_validate_sql; not a stable API."
+INTERNAL_COMMENT = "Internal part of PRAGMA gtfs_validate; can change in any release."
+MAX_COMMENT = 225  # the page shows it in a table column; get_pathways_filtered, with 8 arguments, is the longest
 
 
 def quote(text):
@@ -127,7 +128,11 @@ class FunctionDescriptionsFileTest(unittest.TestCase):
         for function, _description, comment, _example in read_rows()[1:]:
             if re.match(r"gtfs_(vc|vr)_|gtfs_validate_rules_", function):
                 with self.subTest(function=function):
-                    self.assertTrue(comment.startswith(INTERNAL_PREFIX), comment)
+                    self.assertEqual(comment, INTERNAL_COMMENT)
+
+    def test_comments_stay_short(self):
+        long = {row[0]: len(row[2]) for row in read_rows()[1:] if len(row[2]) > MAX_COMMENT}
+        self.assertEqual(long, {}, f"over {MAX_COMMENT} characters; put details in docs/functions.md")
 
     def test_names_equal_the_registered_functions(self):
         documented = {row[0] for row in read_rows()[1:]}
