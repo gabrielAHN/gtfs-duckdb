@@ -181,7 +181,9 @@ def community_files(revision, version, listed):
     descriptor = git('show', f'{revision}:{DESCRIPTOR}')
     functions = git('show', f'{revision}:{FUNCTIONS}')
     # Settings DuckDB's maintainers added themselves: in neither this descriptor nor the one of the version they list.
-    ours = settings(descriptor) + settings(git('show', f'v{field(listed, "version")}:{DESCRIPTOR}'))
+    ours, tag = settings(descriptor), f'v{field(listed, "version")}'
+    if git('tag', '--list', tag).strip():
+        ours += settings(git('show', f'{tag}:{DESCRIPTOR}'))
     added = [line.strip() for line in settings(listed) if line not in ours]
     if added:
         raise ReleaseError(f"DuckDB's descriptor has settings that {DESCRIPTOR} lacks; add them first: {added}")
@@ -203,8 +205,13 @@ def listed_descriptor(api, ref='main'):
 
 
 def superseded(api):
-    """A newer merge is on main. Its own run releases both, so this one must not."""
-    return api(f'repos/{SOURCE}/commits/main')['sha'] != commit_of('HEAD')
+    """A message when a newer merge is on main: its own run releases both, so this one must not. Otherwise None."""
+    newest = api(f'repos/{SOURCE}/commits/main')['sha']
+    if newest != commit_of('HEAD'):
+        return (
+            f'::warning::main is at {newest[:10]} now, and its run releases this merge too. '
+            'If that run was cancelled, run this workflow on main.'
+        )
 
 
 # Commands
@@ -278,11 +285,13 @@ def publish(api, args, create=create_release):
     if finish and commit_of(tag) != commit_of('HEAD'):
         commit = commit_of(tag)[:10]
         raise ReleaseError(
-            f'{tag} has no GitHub release. Re-run the failed release job of commit {commit}, then this one.'
+            f'{tag} has no GitHub release. Re-run the failed release job of commit {commit}, then this one. If it is too '
+            f'old to re-run, delete the tag (git push origin :refs/tags/{tag}) and re-run this one.'
         )
     if not finish:
-        if superseded(api):
-            return 'A newer merge is on main; its run makes the release.'
+        newer = superseded(api)
+        if newer:
+            return newer
         version, why = next_version(tag, listed_descriptor(api))
         if version is None:
             return f'No release: {why}.'
@@ -345,8 +354,9 @@ Opened by the [release job](https://github.com/{SOURCE}/blob/main/.github/workfl
 
 
 def submit(api, args, problem=token_problem):
-    if superseded(api):
-        return 'A newer merge is on main; its run submits the release.'
+    newer = superseded(api)
+    if newer:
+        return newer
     problem = problem()
     tag = last_tag()
     version = tag[1:]

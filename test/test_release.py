@@ -278,6 +278,17 @@ class ReleaseTests(unittest.TestCase):
         self.git('checkout', '-q', '-')
         self.assertIn('Released gtfs 1.1.2', self.publish())
 
+    def test_deleting_an_unfinished_tag_lets_the_next_run_release(self):
+        self.commit({'sql/a.sql': '2'})
+        with self.assertRaisesRegex(release.ReleaseError, 'upload failed'):
+            self.publish(fail=True)
+        self.commit({'README.md': '2'})
+        with self.assertRaisesRegex(release.ReleaseError, 'git push origin :refs/tags/v1.1.1'):
+            self.publish()
+        self.git('push', '-q', 'origin', ':refs/tags/v1.1.1')
+        self.git('tag', '-d', 'v1.1.1')  # a new checkout does not have it
+        self.assertIn('Released gtfs 1.1.1', self.publish())
+
     def test_binaries_of_another_commit_stop_before_the_tag(self):
         self.commit({'sql/a.sql': '2'})
         for self.built in (release.commit_of('HEAD~1')[:10], '', 'v1.1.0'):
@@ -290,8 +301,8 @@ class ReleaseTests(unittest.TestCase):
     def test_an_older_run_leaves_the_release_to_the_newer_merge(self):
         self.commit({'sql/a.sql': '2'})
         self.api.main = 'e' * 40
-        self.assertIn('newer merge', self.publish())
-        self.assertIn('newer merge', self.submit())
+        self.assertIn('::warning::main is at eeeeeeeeee now', self.publish())
+        self.assertIn('::warning::main is at eeeeeeeeee now', self.submit())
         self.assertEqual((self.created, self.writes(), self.tags_on_origin()), ([], [], ''))
 
     def test_a_tag_that_exists_elsewhere_is_not_moved(self):
@@ -334,6 +345,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn('Submitted gtfs 1.1.2', self.submit())
         self.assertIn(new, self.api.files[release.FORK, release.UPSTREAM_DESCRIPTOR])
 
+    def test_a_listed_version_without_a_tag_does_not_stop_a_release(self):
+        self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.0.9')
+        self.commit({'sql/a.sql': '2'})
+        self.assertIn('releases gtfs 1.1.1', self.plan())
+
     def test_duckdb_listing_another_commit_warns_and_a_newer_version_stops(self):
         self.api.files[release.UPSTREAM, release.UPSTREAM_DESCRIPTOR] = descriptor('1.1.0', 'b' * 40)
         self.assertIn('::warning::DuckDB lists gtfs 1.1.0 at another commit', self.submit())
@@ -361,8 +377,8 @@ class RepositoryTests(unittest.TestCase):
         self.assertGreater(functions, 300)
 
     @staticmethod
-    def read(command, argument):
-        return (ROOT / argument.split(':', 1)[1]).read_text() if command == 'show' else 'f' * 40
+    def read(command, *arguments):
+        return (ROOT / arguments[0].split(':', 1)[1]).read_text() if command == 'show' else 'f' * 40
 
 
 if __name__ == '__main__':

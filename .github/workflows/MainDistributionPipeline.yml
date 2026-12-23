@@ -172,7 +172,7 @@ jobs:
 
   release:
     name: Release and submit to DuckDB
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [test-artifacts, code-quality-check]
     runs-on: ubuntu-24.04
     environment: community-extensions
