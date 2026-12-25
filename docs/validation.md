@@ -111,6 +111,9 @@ spelling, not a certain one. It follows the feed's other names and a list of com
 when a word can be an acronym or be written in two ways (`US`, `DE`, `MACDONALD`), but `LASALLE` becomes `Lasalle`, so
 read these edits before you apply them.
 
+A color of one, two, four or five digits gets back the leading zeros that a spreadsheet removes: `4080` becomes
+`004080`. Three digits stay as they are, because `123` can also be short for `112233`.
+
 Then validate the edited feed again. Rules that could not read a value before now can, so a fix can bring up a notice
 that was hidden: once a time is readable, the trip can turn out to be too fast; once a line break is gone, a name can
 turn out to be in capitals. Fix and validate until there are no edits left.
