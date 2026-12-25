@@ -1,0 +1,14 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+ST,Central,40.7500,-73.9800,1,
+E1,Main Entrance,40.7501,-73.9801,2,ST
+E2,Lift,40.7502,-73.9801,2,ST
+N1,,40.7502,-73.9802,3,ST
+N2,,40.7503,-73.9803,3,ST
+P1,Central Platform,40.7504,-73.9804,0,ST
+H,Served Hall,40.7505,-73.9805,1,ST
+E3,Hall Door,40.7506,-73.9806,2,H
+P,Served Hub,40.7700,-73.9600,0,
+E4,Hub Door,40.7701,-73.9601,2,P
+A,Alder Street,40.7600,-73.9700,0,
+B,Bay Street,40.7650,-73.9650,0,
+C,Cove Road,40.7550,-73.9750,0,

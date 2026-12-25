@@ -105,60 +105,6 @@
    "severity": "WARNING"
   },
   {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 2,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 3,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 4,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 5,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 6,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
-   "code": "missing_recommended_field",
-   "notice": {
-    "csvRowNumber": 7,
-    "fieldName": "trip_headsign",
-    "filename": "trips.txt"
-   },
-   "severity": "WARNING"
-  },
-  {
    "code": "missing_required_field",
    "notice": {
     "csvRowNumber": 5,

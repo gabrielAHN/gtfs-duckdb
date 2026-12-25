@@ -1,0 +1,6 @@
+shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled
+SH,40.7600,-73.9700,1,0
+SH,40.7550,-73.9750,2,700
+SH,40.7580,-73.9720,3,1400
+SH,40.7600,-73.9700,4,1400
+SH,40.7650,-73.9650,5,2100

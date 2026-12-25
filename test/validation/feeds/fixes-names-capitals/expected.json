@@ -90,9 +90,69 @@
   {
    "code": "mixed_case_recommended_field",
    "notice": {
+    "csvRowNumber": 18,
+    "fieldName": "stop_name",
+    "fieldValue": "PLACE D'ITALIE",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 19,
+    "fieldName": "stop_name",
+    "fieldValue": "CALLE 5 Y AVENIDA JUAREZ",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
     "csvRowNumber": 2,
     "fieldName": "stop_name",
     "fieldValue": "MAIN ST & 1ST AVE",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 20,
+    "fieldName": "stop_name",
+    "fieldValue": "RUA AUGUSTA E RUA OSCAR FREIRE",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 21,
+    "fieldName": "stop_name",
+    "fieldValue": "LEVEL ACROSS FROM MALL",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 22,
+    "fieldName": "stop_name",
+    "fieldValue": "AVENUE Y & E 5TH ST",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 23,
+    "fieldName": "stop_name",
+    "fieldValue": "SEPTA STATION",
     "filename": "stops.txt"
    },
    "severity": "WARNING"

@@ -11,6 +11,17 @@
    "severity": "ERROR"
   },
   {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "stop_id",
+    "fieldValue1": "ST4",
+    "filename": "stops.txt",
+    "newCsvRowNumber": 18,
+    "oldCsvRowNumber": 17
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "forbidden_arrival_or_departure_time",
    "notice": {
     "arrivalTime": "09:30:00",
@@ -18,6 +29,40 @@
     "departureTime": "09:30:00",
     "endPickupDropOffWindow": "10:00:00",
     "startPickupDropOffWindow": "09:00:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 2,
+    "startPickupDropOffWindow": "09:00:00",
+    "stopTimeCsvRowNumber": 5,
+    "tripId": "T2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 2,
+    "startPickupDropOffWindow": "09:00:00",
+    "stopTimeCsvRowNumber": 6,
+    "tripId": "T2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "parent_station",
+    "childFilename": "stops.txt",
+    "csvRowNumber": 16,
+    "fieldValue": "st1",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
    },
    "severity": "ERROR"
   },
@@ -34,32 +79,12 @@
    "severity": "ERROR"
   },
   {
-   "code": "invalid_float",
+   "code": "location_with_unexpected_stop_time",
    "notice": {
-    "csvRowNumber": 17,
-    "fieldName": "stop_lat",
-    "fieldValue": "100,500",
-    "filename": "stops.txt"
-   },
-   "severity": "ERROR"
-  },
-  {
-   "code": "invalid_time",
-   "notice": {
-    "csvRowNumber": 11,
-    "fieldName": "arrival_time",
-    "fieldValue": "12:10 AM",
-    "filename": "stop_times.txt"
-   },
-   "severity": "ERROR"
-  },
-  {
-   "code": "invalid_time",
-   "notice": {
-    "csvRowNumber": 11,
-    "fieldName": "departure_time",
-    "fieldValue": "12:10 AM",
-    "filename": "stop_times.txt"
+    "csvRowNumber": 8,
+    "stopId": "ST2",
+    "stopName": "Served Station",
+    "stopTimeCsvRowNumber": 3
    },
    "severity": "ERROR"
   },
@@ -109,11 +134,68 @@
    "severity": "WARNING"
   },
   {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_required_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "shape_id",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 19,
+    "locationType": "STOP",
+    "stopId": "P4"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "missing_stop_name",
    "notice": {
     "csvRowNumber": 4,
     "locationType": "ENTRANCE",
     "stopId": "E2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_trip_edge",
+   "notice": {
+    "csvRowNumber": 4,
+    "specifiedField": "arrival_time",
+    "stopSequence": 3,
+    "tripId": "T1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_trip_edge",
+   "notice": {
+    "csvRowNumber": 4,
+    "specifiedField": "departure_time",
+    "stopSequence": 3,
+    "tripId": "T1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "pathway_to_platform_with_boarding_areas",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "to_stop_id",
+    "pathwayId": "PW4",
+    "stopId": "H1"
    },
    "severity": "ERROR"
   },
@@ -134,6 +216,16 @@
     "routeId": "R3",
     "routeLongName": "5 Avenue Local",
     "routeShortName": "5"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 6,
+    "routeId": "R5",
+    "routeLongName": "7 Train",
+    "routeShortName": "7"
    },
    "severity": "WARNING"
   },
@@ -171,12 +263,100 @@
    "severity": "ERROR"
   },
   {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "00:15:00",
+    "csvRowNumber": 8,
+    "departureTime": "13:00:00",
+    "prevCsvRowNumber": 7,
+    "tripId": "T3"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_too_far_from_shape",
+   "notice": {
+    "geoDistanceToShape": 4184.432523622165,
+    "match": [
+     40.79,
+     -73.94
+    ],
+    "shapeId": "SH2",
+    "stopId": "ST2",
+    "stopName": "Served Station",
+    "stopTimeCsvRowNumber": 3,
+    "tripCsvRowNumber": 2,
+    "tripId": "T1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 11,
+    "stopId": "H1",
+    "stopName": "Path Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 16,
+    "stopId": "S4",
+    "stopName": "Far Child"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 7,
+    "stopId": "P1",
+    "stopName": "Central Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 9,
+    "stopId": "P2",
+    "stopName": "Served Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
    "code": "unused_shape",
    "notice": {
     "csvRowNumber": 2,
     "shapeId": "SH1"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "unused_station",
+   "notice": {
+    "csvRowNumber": 10,
+    "stopId": "ST3",
+    "stopName": "Childless Station"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 12,
+    "expectedLocationType": 1,
+    "locationType": 2,
+    "parentCsvRowNumber": 11,
+    "parentLocationType": 0,
+    "parentStation": "H1",
+    "parentStopName": "Path Hub",
+    "stopId": "E3",
+    "stopName": "Hub Entrance"
+   },
+   "severity": "ERROR"
   }
  ],
  "oracle": "gtfs-validator 9.0.1 (6bc66da)"

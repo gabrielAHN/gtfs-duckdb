@@ -144,6 +144,16 @@
   {
    "code": "invalid_float",
    "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "stop_lat",
+    "fieldValue": "100,500",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
     "csvRowNumber": 4,
     "fieldName": "stop_lat",
     "fieldValue": "40,7700",
@@ -307,6 +317,26 @@
     "csvRowNumber": 6,
     "fieldName": "departure_time",
     "fieldValue": "8h05",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "arrival_time",
+    "fieldValue": "12:10 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "departure_time",
+    "fieldValue": "12:10 AM",
     "filename": "stop_times.txt"
    },
    "severity": "ERROR"

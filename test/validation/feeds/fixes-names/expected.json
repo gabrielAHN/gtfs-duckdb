@@ -2,9 +2,55 @@
  "date": "2026-11-24",
  "notices": [
   {
+   "code": "leading_or_trailing_whitespaces",
+   "notice": {
+    "csvRowNumber": 36,
+    "fieldName": "stop_headsign",
+    "fieldValue": " ",
+    "filename": "stop_times.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
    "code": "missing_recommended_field",
    "notice": {
     "csvRowNumber": 10,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 13,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 14,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 15,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
    },

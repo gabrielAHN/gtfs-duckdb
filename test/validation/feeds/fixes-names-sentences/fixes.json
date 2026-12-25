@@ -1,4 +1,4 @@
 [
- ["mixed_case_recommended_field", "stops.txt", 5, "update", "stop_name", "NÉPSTADION PÁLYAUDVAR", "Népstadion pályaudvar", "Write the text in mixed case. Check how its names are spelled."],
- ["mixed_case_recommended_field", "stops.txt", 10, "update", "stop_name", "népstadion étterem", "Népstadion étterem", "Write the text in mixed case. Check how its names are spelled."]
+ ["mixed_case_recommended_field", "stops.txt", 5, "update", "stop_name", "NÉPSTADION PÁLYAUDVAR", "Népstadion pályaudvar", "Write the text in mixed case. This is its likeliest spelling: check it."],
+ ["mixed_case_recommended_field", "stops.txt", 10, "update", "stop_name", "népstadion étterem", "Népstadion étterem", "Write the text in mixed case. This is its likeliest spelling: check it."]
 ]

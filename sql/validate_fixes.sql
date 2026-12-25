@@ -1,8 +1,11 @@
 -- Fixes: the edits that clear a notice, worked out from the feed's own data (docs/validation.md, Fixes).
 -- Macro section: only CREATE OR REPLACE MACRO statements (registered as gtfs extension functions). They read what
 -- PRAGMA gtfs_validate leaves in the session: gtfs_validation_notices and the typed rows gtfs_v_<table>.
--- A fix is only offered when the data leaves one answer and the rule accepts the new value. gtfs_vf_* are helpers;
--- each table one returns (code, notice, filename, csv_row_number, action, field, old_value, new_value, description).
+-- A fix is only offered when the data leaves one answer and the rule accepts the new value. A row the validator could
+-- not read is not in gtfs_v_*, so a fix that needs something to be absent, or the only one, checks
+-- gtfs_validation_parsed() of its files, unless the notice's own rule does.
+-- gtfs_vf_* are helpers; each table one returns (code, notice, filename, csv_row_number, action, field, old_value,
+-- new_value, description).
 
 -- The codes with a fix, in the order their edits apply (step). A later fix of the same cell builds on the earlier ones.
 CREATE OR REPLACE MACRO gtfs_vf_codes() AS TABLE
@@ -40,7 +43,7 @@ SELECT * FROM (VALUES
   (31, 'missing_timepoint_value', 'Write the timepoint an empty value stands for.'),
   (32, 'forbidden_shape_dist_traveled', 'Empty the distance.'),
   (33, 'invalid_pickup_drop_off_window', 'Count the hours after midnight on from 24.'),
-  (34, 'start_and_end_range_out_of_order', 'Swap the two values, or count the hours after midnight on from 24.'),
+  (34, 'start_and_end_range_out_of_order', 'Swap the arrival and departure, or count the hours after midnight from 24.'),
   (35, 'stop_time_with_arrival_before_previous_departure_time', 'Count the hours after midnight on from 24.'),
   (36, 'service_has_no_active_day_of_the_week', 'Delete the calendar row: calendar_dates.txt has the days.'),
   (37, 'duplicate_key', 'Delete the identical copy of the row.'),
@@ -198,7 +201,7 @@ CREATE OR REPLACE MACRO gtfs_vf_short_words() AS (string_split(
   || 'GDNS GRV HBR HOSP HTS HWY JCT LK LN LNDG MED MT MTN PK PKWY PKY PL PLZ PT RD RDG RTE SCH SQ ST STA STN STR '
   || 'STS TER TERR TPKE TR TRL UNIV VLG XING AIR ARCH AREA ARMY ASH BANK BASE BAY BELL BEND BIG BLUE BOX BUS CAFE '
   || 'CAMP CITY CLUB COVE CURB DALE DAM DAY DEER DOCK DOWN EAST EDGE ELM END EXIT FAIR FARM FERN FIRE FISH FIVE '
-  || 'FLAT FORD FORK FORT FOUR FROM GATE GLEN GOLD GOLF GRAY GREY HALL HIGH HILL HOME HOPE INN IRON KING LAKE '
+  || 'FLAT FORD FORK FORT FOUR GATE GLEN GOLD GOLF GRAY GREY HALL HIGH HILL HOME HOPE INN IRON KING LAKE '
   || 'LAND LANE LINE LONG LOOP LOT LOTS LOW MAIN MALL MART MILE MILL NAVY NEAR NECK NEW OAK OAKS OFF OLD ONE OPEN '
   || 'PAGE PARK PASS PIER PIKE PINE PLUM POLE POND POOL PORT POST RAIL RAMP RED REED RIDE RING ROAD ROCK ROSE ROW '
   || 'RUN SALT SAN SAND SEA SHIP SHOP SIDE SITE SIX SKY SPUR STAR STOP SUN TAXI TECH TEN TOP TOWN TREE TWIN TWO '
@@ -206,7 +209,7 @@ CREATE OR REPLACE MACRO gtfs_vf_short_words() AS (string_split(
   || 'TAFT TROY YALE YORK', ' '));
 
 -- Words that stay small inside a name.
-CREATE OR REPLACE MACRO gtfs_vf_small_words() AS (['and', 'at', 'for', 'of', 'the', 'to', 'via']);
+CREATE OR REPLACE MACRO gtfs_vf_small_words() AS (['and', 'at', 'for', 'from', 'of', 'the', 'to', 'via']);
 
 -- Each text reported as mixed_case_recommended_field with its mixed-case form, the way the feed writes its other names.
 -- A word is written as its mixed-case names write it most often ("JFK", "de"), else with a capital first letter.
@@ -215,9 +218,11 @@ CREATE OR REPLACE MACRO gtfs_vf_small_words() AS (['and', 'at', 'for', 'of', 'th
 -- either the text has small words ("KFKI étterem") or the feed most names in mixed case. Small words next to capitals
 -- are small on purpose and stay.
 -- A text gets no fix when a word that no mixed-case name has can be written in two ways: a short one that is not in the
--- list above ("US", "DE"), a state after a comma ("HARTFORD, CT"), "MACDONALD", one in letters other than Latin ones,
--- whose capitals can hide accents, or any word in a feed that writes names as sentences ("Keleti pályaudvar"): it could
--- be a name or not. The capital inside other names ("LASALLE") is lost: this is the likeliest spelling, not the only one.
+-- list above ("US", "DE"), a letter that is a word in some languages ("PLACE D'ITALIE", "CALLE 5 Y 10"), a state after a
+-- comma ("HARTFORD, CT"), "MACDONALD", one in letters other than Latin ones, whose capitals can hide accents, or any word
+-- in a feed that writes names as sentences ("Keleti pályaudvar"): it could be a name or not.
+-- Any other word of five letters or more is written as a word, also a name with a capital inside ("LASALLE") or a long
+-- acronym ("SEPTA"): this is the likeliest spelling, not the only one.
 CREATE OR REPLACE MACRO gtfs_vf_recased() AS TABLE
 WITH reported AS (
   SELECT DISTINCT n.notice->>'$.fieldValue' AS value
@@ -254,10 +259,12 @@ spelling AS (
 ),
 -- The text cut into words and what is between them, in turns.
 parts AS (
-  SELECT value, i, part, before, lower(part) AS k, regexp_matches(value, '\p{Lu}{2}') AS has_capitals, has_small,
+  SELECT value, i, part, before, after, lower(part) AS k, regexp_matches(value, '\p{Lu}{2}') AS has_capitals, has_small,
+    i > 2 AND regexp_matches(upper(cut[i - 2]), '^AVE?(NUE)?$') AS on_avenue,
     list_contains(gtfs_vf_short_words(), upper(part)) AS is_short_word,
     i = 1 OR (i = 2 AND NOT regexp_matches(before, '[0-9]')) AS starts
-  FROM (SELECT value, i, cut[i] AS part, CASE WHEN i > 1 THEN cut[i - 1] ELSE '' END AS before,
+  FROM (SELECT value, cut, i, cut[i] AS part, CASE WHEN i > 1 THEN cut[i - 1] ELSE '' END AS before,
+          coalesce(cut[i + 1], '') AS after,
           len(list_filter(cut, lambda w: regexp_full_match(w, '\p{Ll}{2,}')
                                          AND NOT list_contains(gtfs_vf_small_words(), w))) > 0 AS has_small
         FROM (SELECT value, cut, unnest(range(1, len(cut) + 1)) AS i
@@ -282,6 +289,12 @@ recased AS (
       WHEN regexp_matches(before, '[0-9]$') AND k IN ('st', 'nd', 'rd', 'th', 'er', 'ere', 'ère', 'eme', 'ème') THEN k
       WHEN NOT starts AND before IN (chr(39), chr(8217)) AND length(part) <= 2 THEN k
       WHEN NOT starts AND part = k AND (has_capitals OR sentences) THEN part
+      -- d' and l' (French, Italian), "y" (Spanish) and "e" (Portuguese, Italian) or an initial, "Avenue Y", "E 5th St":
+      -- only a small one in the feed's other names tells, a capital there can be the initial.
+      WHEN NOT starts AND part <> k AND after <> '' AND word IS DISTINCT FROM k
+           AND ((k IN ('d', 'l') AND after IN (chr(39), chr(8217)))
+                OR (k = 'y' AND regexp_full_match(before || after, '[\s0-9]+') AND NOT on_avenue)
+                OR (k = 'e' AND regexp_full_match(before || after, '\s+') AND NOT on_avenue)) THEN NULL
       WHEN word IS NOT NULL THEN CASE WHEN starts THEN upper(word[1]) || word[2:] ELSE word END
       WHEN length(part) > 1 AND regexp_full_match(upper(part), 'N[EW]|S[EW]|X{0,3}(IX|IV|V?I{0,3})') THEN upper(part)
       WHEN length(part) = 1 AND (starts OR part <> k) THEN upper(part)
@@ -348,7 +361,11 @@ shortened AS (
   SELECT * FROM (SELECT r.*, gtfs_vf_name_after(r.new_long, length(r.short_name)) AS rest
                  FROM routes r WHERE r.repeats AND NOT r.too_long)
   WHERE gtfs_vf_puts_before(long_name, short_name)
-    AND (rest = '' OR (NOT gtfs_vf_repeats_name(rest, short_name) AND NOT regexp_matches(rest, '^[)\]]')))
+    AND (rest = '' OR (NOT gtfs_vf_repeats_name(rest, short_name) AND NOT regexp_matches(rest, '^[)\]]')
+                       -- "Line" alone, left of "1 Line", is no name.
+                       AND NOT regexp_full_match(lower(rest), '(line|train|bus|tram|metro|rail|ferry|route|service|'
+                                                              || 'shuttle|express|local|limited|rapid|night|school|'
+                                                              || 'linie|ligne|l[ií]nea|linha|lijn)')))
 ),
 -- Trips without a headsign and the stops they serve, named as riders know them: by their station.
 trips AS (
@@ -356,57 +373,80 @@ trips AS (
   FROM gtfs_validation_notices n JOIN gtfs_v_trips t ON t.csv_row_number = n.csv_row_number
   WHERE n.code = 'missing_recommended_field' AND n.filename = 'trips.txt'
     AND (n.notice->>'$.fieldName') = 'trip_headsign'
+    AND gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'stops.txt'])
 ),
 calls AS (
   SELECT s.trip_id, s.stop_id, s.stop_headsign, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number) AS k
   FROM gtfs_v_stop_times s WHERE s.trip_id IN (SELECT trip_id FROM trips)
 ),
+-- The first row of each stop_id, as the validator takes it. is_clear: no other row of the id has another name or parent.
+stops AS (
+  SELECT f.stop_id, f.parent_station, nullif(f.stop_name, '') AS stop_name, n.is_clear
+  FROM gtfs_vr_stops_first() f
+  JOIN (SELECT stop_id, count(DISTINCT {'name': stop_name, 'parent': parent_station}) = 1 AS is_clear
+        FROM gtfs_v_stops GROUP BY stop_id) n ON n.stop_id = f.stop_id
+),
 stop_names AS (
-  SELECT s.stop_id, s.stop_name AS own_name, coalesce(c.new_value, p.stop_name, s.stop_name) AS name
-  FROM gtfs_vr_stops_first() s
-  LEFT JOIN gtfs_vr_stops_first() p ON p.stop_id = s.parent_station
+  SELECT s.stop_id, coalesce(p.stop_id, s.stop_id) AS place, s.stop_name AS own_name,
+    CASE WHEN s.is_clear AND coalesce(p.is_clear, true) THEN coalesce(c.new_value, p.stop_name, s.stop_name) END AS name
+  FROM stops s
+  LEFT JOIN stops p ON p.stop_id = s.parent_station AND s.is_clear
   LEFT JOIN recased c ON c.value = coalesce(p.stop_name, s.stop_name)
 ),
 -- Where each trip goes, as the feed says it best: the headsign all of its stops show (the last one can have none), else
--- the headsign of the route's other trips to its last stop, else the name of that stop, unless an earlier stop has it
--- too: then it does not say where the trip goes. Two headsigns are no answer.
+-- the headsign of the route's other trips that make the same stops in the same direction, else the name of its last
+-- stop, unless an earlier stop has it too (or no name that is known) or the route's other trips that end there show
+-- something else: a loop, or an express. Two headsigns are no answer.
 last_calls AS (
-  SELECT trip_id, max(k) AS k, arg_max({'id': stop_id}, k).id AS stop_id, min(stop_headsign) AS shown,
+  SELECT trip_id, max(k) AS k, arg_max({'id': stop_id}, k).id AS stop_id, nullif(max(stop_headsign), '') AS shown,
     min(stop_headsign) = max(stop_headsign)
       AND coalesce(min(k) FILTER (WHERE stop_headsign IS NULL) = max(k), true) AS is_one
   FROM calls GROUP BY trip_id
 ),
-others AS (
-  SELECT route_id, stop_id, min(name) = max(name) AS is_one, min(name) AS name
-  FROM (SELECT t.route_id, t.trip_headsign AS name,
-          arg_max({'id': s.stop_id}, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number)).id AS stop_id
-        FROM gtfs_v_trips t JOIN gtfs_v_stop_times s ON s.trip_id = t.trip_id
-        WHERE t.trip_headsign IS NOT NULL AND t.route_id IN (SELECT route_id FROM trips)
-        GROUP BY t.route_id, t.trip_headsign, t.trip_id)
-  GROUP BY route_id, stop_id
+-- The stops of each trip, by station, on the routes where some trips have a headsign and others need one.
+paths AS (
+  SELECT t.csv_row_number, t.route_id, t.direction_id, nullif(t.trip_headsign, '') AS headsign,
+    list(coalesce(n.place, s.stop_id) ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number) AS places
+  FROM gtfs_v_trips t JOIN gtfs_v_stop_times s ON s.trip_id = t.trip_id
+  LEFT JOIN stop_names n ON n.stop_id = s.stop_id
+  WHERE t.route_id IN (SELECT x.route_id FROM trips x JOIN last_calls l ON l.trip_id = x.trip_id WHERE l.shown IS NULL)
+    AND t.route_id IN (SELECT o.route_id FROM gtfs_v_trips o WHERE o.trip_headsign <> '')
+  GROUP BY t.csv_row_number, t.route_id, t.direction_id, t.trip_headsign
+  HAVING count(s.stop_id) = count(*)
+),
+same_way AS (
+  SELECT route_id, direction_id, places, min(headsign) AS name, min(headsign) = max(headsign) AS is_one
+  FROM paths WHERE headsign IS NOT NULL GROUP BY route_id, direction_id, places
+),
+same_end AS (
+  SELECT route_id, places[-1] AS place, min(headsign) AS name, min(headsign) = max(headsign) AS is_one
+  FROM paths WHERE headsign IS NOT NULL GROUP BY route_id, places[-1]
 ),
 named AS (
-  SELECT t.trip_id, t.route_id,
-    CASE WHEN l.shown IS NOT NULL THEN 1 WHEN o.stop_id IS NOT NULL THEN 2 ELSE 3 END AS source,
+  SELECT t.csv_row_number, t.trip_id, l.k,
+    CASE WHEN l.shown IS NOT NULL THEN 1 WHEN w.name IS NOT NULL THEN 2 ELSE 3 END AS source,
     CASE WHEN l.shown IS NOT NULL THEN CASE WHEN l.is_one THEN l.shown END
-         WHEN o.stop_id IS NOT NULL THEN CASE WHEN o.is_one THEN coalesce(h.new_value, o.name) END
-         ELSE n.name END AS name
-  FROM (SELECT DISTINCT trip_id, route_id FROM trips) t JOIN last_calls l ON l.trip_id = t.trip_id
-  LEFT JOIN others o ON o.route_id = t.route_id AND o.stop_id = l.stop_id
-  LEFT JOIN recased h ON h.value = o.name
+         WHEN w.name IS NOT NULL THEN CASE WHEN w.is_one THEN coalesce(h.new_value, w.name) END
+         WHEN e.name IS NULL OR (e.is_one AND gtfs_validation_equals_ignore_case(e.name, n.name)) THEN n.name END AS name
+  FROM trips t JOIN last_calls l ON l.trip_id = t.trip_id
   LEFT JOIN stop_names n ON n.stop_id = l.stop_id
+  LEFT JOIN paths p ON p.csv_row_number = t.csv_row_number
+  LEFT JOIN same_way w ON w.route_id = p.route_id AND w.direction_id IS NOT DISTINCT FROM p.direction_id
+    AND w.places = p.places
+  LEFT JOIN same_end e ON e.route_id = t.route_id AND e.place = n.place
+  LEFT JOIN recased h ON h.value = w.name
 ),
 destinations AS (
-  SELECT d.trip_id, d.route_id, d.source, d.name FROM named d JOIN last_calls l ON l.trip_id = d.trip_id
+  SELECT d.csv_row_number, d.source, d.name FROM named d
   WHERE d.name IS NOT NULL AND gtfs_vf_is_mixed(d.name)
     AND NOT (d.source = 3
-             AND EXISTS (SELECT 1 FROM calls c JOIN stop_names e ON e.stop_id = c.stop_id
-                         WHERE c.trip_id = d.trip_id AND c.k < l.k
-                           AND (gtfs_validation_equals_ignore_case(e.name, d.name)
+             AND EXISTS (SELECT 1 FROM calls c LEFT JOIN stop_names e ON e.stop_id = c.stop_id
+                         WHERE c.trip_id = d.trip_id AND c.k < d.k
+                           AND (e.name IS NULL OR gtfs_validation_equals_ignore_case(e.name, d.name)
                                 OR gtfs_validation_equals_ignore_case(e.own_name, d.name))))
 )
 SELECT n.code, n.notice, n.filename, n.csv_row_number, 'update' AS action, n.notice->>'$.fieldName' AS field,
-  c.value AS old_value, c.new_value, 'Write the text in mixed case. Check how its names are spelled.' AS description
+  c.value AS old_value, c.new_value, 'Write the text in mixed case. This is its likeliest spelling: check it.' AS description
 FROM gtfs_validation_notices n JOIN recased c ON c.value = (n.notice->>'$.fieldValue')
 WHERE n.code = 'mixed_case_recommended_field'
 UNION ALL
@@ -432,15 +472,16 @@ SELECT n.code, n.notice, 'stops.txt', s.csv_row_number, 'update', 'stop_name', N
   coalesce(c.new_value, p.stop_name), 'Use the name of the parent station.'
 FROM gtfs_validation_notices n
 JOIN gtfs_v_stops s ON s.csv_row_number = n.csv_row_number
-JOIN gtfs_vr_stops_first() p ON p.stop_id = s.parent_station
+JOIN stops p ON p.stop_id = s.parent_station AND p.is_clear
 LEFT JOIN recased c ON c.value = p.stop_name
 WHERE n.code = 'missing_stop_name' AND p.stop_name IS NOT NULL AND coalesce(s.location_type, 0) = 0
+  AND gtfs_validation_parsed(['stops.txt'])
 UNION ALL
 SELECT t.code, t.notice, 'trips.txt', t.csv_row_number, 'update', 'trip_headsign', NULL, d.name,
   CASE d.source WHEN 1 THEN 'Use the headsign its stops show.'
-                WHEN 2 THEN 'Use the headsign of the other trips of the route to the same stop.'
+                WHEN 2 THEN 'Use the headsign of the route''s other trips with the same stops.'
                 ELSE 'Use the name of the last stop.' END
-FROM trips t JOIN destinations d ON d.trip_id = t.trip_id AND d.route_id IS NOT DISTINCT FROM t.route_id;
+FROM trips t JOIN destinations d ON d.csv_row_number = t.csv_row_number;
 
 -- ---------------------------------------------------------------- stops, routes and pathways
 
@@ -493,7 +534,7 @@ UNION ALL
 SELECT n.code, n.notice, 'stops.txt', s.csv_row_number, 'update', 'parent_station', s.parent_station, NULL,
   'Empty the parent station: a station cannot have one.'
 FROM gtfs_validation_notices n JOIN gtfs_v_stops s ON s.csv_row_number = n.csv_row_number
-WHERE n.code = 'station_with_parent_station'
+WHERE n.code = 'station_with_parent_station' AND gtfs_validation_parsed(['stop_times.txt'])
   AND EXISTS (SELECT 1 FROM gtfs_v_stops c WHERE c.parent_station = s.stop_id AND c.location_type IS DISTINCT FROM 4)
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stop_times t WHERE t.stop_id = s.stop_id)
 UNION ALL
@@ -509,6 +550,7 @@ SELECT n.code, n.notice, 'stops.txt', p.csv_row_number, 'update', 'location_type
 FROM gtfs_validation_notices n
 JOIN gtfs_v_stops p ON p.csv_row_number = TRY_CAST(n.notice->>'$.parentCsvRowNumber' AS BIGINT)
 WHERE n.code = 'wrong_parent_location_type' AND TRY_CAST(n.notice->>'$.expectedLocationType' AS INTEGER) = 1
+  AND gtfs_validation_parsed(['stops.txt', 'stop_times.txt', 'pathways.txt'])
   AND coalesce(p.location_type, 0) = 0 AND p.parent_station IS NULL
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stops c WHERE c.parent_station = p.stop_id AND c.location_type = 4)
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stop_times t WHERE t.stop_id = p.stop_id)
@@ -526,7 +568,7 @@ CREATE OR REPLACE MACRO gtfs_vf_exit_gates() AS TABLE
 WITH RECURSIVE gates AS (
   SELECT n.code, n.notice, p.csv_row_number, p.from_stop_id, p.to_stop_id
   FROM gtfs_validation_notices n JOIN gtfs_v_pathways p ON p.csv_row_number = n.csv_row_number
-  WHERE n.code = 'bidirectional_exit_gate'
+  WHERE n.code = 'bidirectional_exit_gate' AND gtfs_validation_parsed(['stops.txt', 'pathways.txt'])
 ),
 -- The ways through the stations once every exit gate is one-way.
 ways AS (
@@ -614,8 +656,9 @@ CREATE OR REPLACE MACRO gtfs_vf_trip_times() AS TABLE
 WITH bad AS MATERIALIZED (
   SELECT n.code, n.notice, s.trip_id, s.csv_row_number
   FROM gtfs_validation_notices n JOIN gtfs_v_stop_times s ON s.csv_row_number = n.csv_row_number
-  WHERE n.code = 'stop_time_with_arrival_before_previous_departure_time'
-     OR (n.code = 'start_and_end_range_out_of_order' AND n.filename = 'stop_times.txt')
+  WHERE gtfs_validation_parsed(['stop_times.txt'])
+    AND (n.code = 'stop_time_with_arrival_before_previous_departure_time'
+         OR (n.code = 'start_and_end_range_out_of_order' AND n.filename = 'stop_times.txt'))
 ),
 -- Each trip's times in order; a missing arrival or departure is the other one, as in gtfs_vf_stop_times().
 times AS (
@@ -655,33 +698,12 @@ WHERE b.code = 'start_and_end_range_out_of_order' AND NOT a.in_order AND a.t - a
 
 -- ---------------------------------------------------------------- calendar
 
--- start_date after end_date, when swapped they lie within the time the feed's other services run and with another year
--- they do not: a winter service from December to March can have the wrong year in one of its dates.
+-- A service that ends before it starts has no fix: its dates can be swapped or have the wrong year (December to March).
 CREATE OR REPLACE MACRO gtfs_vf_calendar() AS TABLE
-WITH span AS (
-  SELECT min(d) AS first_day, max(d) AS last_day
-  FROM (SELECT unnest([start_date, end_date]) AS d FROM gtfs_v_calendar WHERE start_date <= end_date
-        UNION ALL SELECT date FROM gtfs_v_calendar_dates)
-),
--- years: how many one of the dates has to move for the start to come first.
-late AS (
-  SELECT c.csv_row_number, c.start_date, c.end_date,
-    date_diff('year', c.end_date, c.start_date) AS n,
-    to_years((n + CASE WHEN c.end_date + to_years(n::INTEGER) < c.start_date THEN 1 ELSE 0 END)::INTEGER) AS years
-  FROM gtfs_v_calendar c WHERE c.start_date > c.end_date
-)
-SELECT n.code, n.notice, 'calendar.txt' AS filename, c.csv_row_number, 'update' AS action, f.field,
-  gtfs_validation_date_text(f.old_d) AS old_value, gtfs_validation_date_text(f.new_d) AS new_value,
-  'Swap the start and the end date.' AS description
-FROM gtfs_validation_notices n JOIN late c ON c.csv_row_number = n.csv_row_number, span s,
-  LATERAL (VALUES ('start_date', c.start_date, c.end_date), ('end_date', c.end_date, c.start_date)) f(field, old_d, new_d)
-WHERE n.code = 'start_and_end_range_out_of_order' AND n.filename = 'calendar.txt'
-  AND c.end_date >= s.first_day AND c.start_date <= s.last_day
-  AND c.end_date + c.years > s.last_day AND c.start_date - c.years < s.first_day
-UNION ALL
 -- A service without a weekday runs on the days calendar_dates.txt adds, with or without its calendar row.
-SELECT n.code, n.notice, 'calendar.txt', c.csv_row_number, 'delete', NULL, NULL, NULL,
-  'Delete the row: the service only runs on the days calendar_dates.txt adds.'
+SELECT n.code, n.notice, 'calendar.txt' AS filename, c.csv_row_number, 'delete' AS action, NULL::VARCHAR AS field,
+  NULL::VARCHAR AS old_value, NULL::VARCHAR AS new_value,
+  'Delete the row: the service only runs on the days calendar_dates.txt adds.' AS description
 FROM gtfs_validation_notices n JOIN gtfs_v_calendar c ON c.csv_row_number = n.csv_row_number
 WHERE n.code = 'service_has_no_active_day_of_the_week'
   AND EXISTS (SELECT 1 FROM gtfs_v_calendar_dates d WHERE d.service_id = c.service_id AND d.exception_type = 1)
@@ -774,6 +796,7 @@ WITH bad AS MATERIALIZED (
   SELECT n.code, n.notice, n.csv_row_number, n.notice->>'$.shapeId' AS shape_id FROM gtfs_validation_notices n
   WHERE n.code IN ('equal_shape_distance_diff_coordinates',
                    'equal_shape_distance_diff_coordinates_distance_below_threshold')
+    AND gtfs_validation_parsed(['trips.txt', 'stop_times.txt', 'stops.txt'])
 ),
 steps AS (
   SELECT s.shape_id, s.csv_row_number, s.shape_dist_traveled AS d, coalesce(s.shape_pt_lat, 0) AS lat,

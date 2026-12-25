@@ -9,3 +9,4 @@ S7,"Broken
 Stop",40.8100,-73.9200,,,
 S8," Spaced ""Stop"", North ",40.8200,-73.9100,,,"https://example.org/a
 b"
+S9,Thousand Stop,"100,500",-73.9000,,,
