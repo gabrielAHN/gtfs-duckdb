@@ -77,7 +77,8 @@ ORDER BY step, filename, csv_row_number;
 Each row is one edit:
 
 - `code`, `severity` and `notice` are the notice it is for. A notice can need several edits, and one edit can clear
-  several notices.
+  several notices. Make the edits of a shape's `shape_dist_traveled` together: some of them alone can put its distances
+  out of order.
 - `filename` and `csv_row_number` are the record to edit: the one that ends on that line of the file. The header is
   line 1, and a line break in a quoted value makes a record longer than a line.
 - `action` is `update`, which writes `new_value` in the column `field` (NULL: empty), or `delete`, which removes the

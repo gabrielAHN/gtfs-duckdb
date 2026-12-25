@@ -360,7 +360,10 @@ A fix must:
    its fixture and on the real feeds you try it on;
 3. in `new_value`, build on the earlier steps' edits of the same cell, because consumers keep only the last one. A
    missing headsign, for example, takes the mixed-case form of the stop's name;
-4. give rows that depend on each other the same `notice`, so a consumer that fixes one notice gets all of them.
+4. give rows that depend on each other the same `notice`, so a consumer that fixes one notice gets all of them. The
+   distances of shape points are the exception. Each edit is under one notice of its code, and a consumer makes all the
+   edits of the code: listed under every notice that needs them, they would grow with the square of the points that
+   share a distance.
 
 To add a code, add it to `gtfs_vf_codes()` and to a group's macro, put a row that has a fix and one that looks like it
 but has none in a `fixes-*` fixture, and list the code in [validation.md](validation.md#fixes).
