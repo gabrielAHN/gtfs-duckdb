@@ -20,6 +20,76 @@
   {
    "code": "mixed_case_recommended_field",
    "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "stop_name",
+    "fieldValue": "STRASSE DES 17. JUNI",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_name",
+    "fieldValue": "HARTFORD, CT",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "stop_name",
+    "fieldValue": "MACDONALD AV",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 13,
+    "fieldName": "stop_name",
+    "fieldValue": "MCALLISTER ST",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 15,
+    "fieldName": "stop_name",
+    "fieldValue": "O'HARE AIRPORT",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 16,
+    "fieldName": "stop_name",
+    "fieldValue": "HENRY VIII PARK",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 17,
+    "fieldName": "stop_name",
+    "fieldValue": "NW 23RD & MAIN",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
     "csvRowNumber": 2,
     "fieldName": "stop_name",
     "fieldValue": "MAIN ST & 1ST AVE",
@@ -73,6 +143,26 @@
     "csvRowNumber": 7,
     "fieldName": "stop_name",
     "fieldValue": "HENRY VIII PUB",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "stop_name",
+    "fieldValue": "US 1 & VA HOSPITAL",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "stop_name",
+    "fieldValue": "UCLA MEDICAL CTR",
     "filename": "stops.txt"
    },
    "severity": "WARNING"

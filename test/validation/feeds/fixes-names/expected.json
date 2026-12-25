@@ -4,6 +4,15 @@
   {
    "code": "missing_recommended_field",
    "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
     "csvRowNumber": 2,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
@@ -23,6 +32,15 @@
    "code": "missing_recommended_field",
    "notice": {
     "csvRowNumber": 8,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 9,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
    },
@@ -60,6 +78,16 @@
     "csvRowNumber": 11,
     "fieldName": "stop_name",
     "fieldValue": "plaza de la villa",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 16,
+    "fieldName": "stop_name",
+    "fieldValue": "CHURCH AV",
     "filename": "stops.txt"
    },
    "severity": "WARNING"
@@ -279,6 +307,24 @@
     "stopCsvRowNumber": 4,
     "stopId": "S2",
     "stopUrl": "https://example.org/r1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 15,
+    "stopId": "S13",
+    "stopName": "McDONALD AV/CHURCH AV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 16,
+    "stopId": "S14",
+    "stopName": "CHURCH AV"
    },
    "severity": "WARNING"
   }

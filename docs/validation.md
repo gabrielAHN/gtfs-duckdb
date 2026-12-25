@@ -88,7 +88,9 @@ Each row is one edit:
 - `description` says what the edit does.
 
 A notice has a fix only when the data leaves one answer and the rule accepts it. `route-5` in `trips.txt` becomes
-`Route-5` when that is the only route it can be; `01/02/2026` stays, because it can be a day in January or February.
+`Route-5` when that is the only route it can be; `01/02/2026` stays, because it can be a day in January or February. A
+service that starts in December and ends the March before stays too: one of the two years is wrong, and nothing says
+which.
 `gtfs_validation_fixable_codes()` lists the 44 of the 111 codes that can have one, and what it does:
 
 | Edit | Codes |
@@ -104,10 +106,14 @@ A notice has a fix only when the data leaves one answer and the rule accepts it.
 The other codes have none, because the feed does not hold the answer (a missing coordinate, a broken URL, next season's
 dates) or more than one would do (two stops too close to each other, a trip that is too fast).
 
-Read the edits before you apply them, names above all: capitals say nothing about how a name is written, so the fix
-follows the feed's other names and leaves a name alone when they do not tell. Then validate the edited feed again. Rules
-that could not read a value before now can, so a fix can bring up a notice that was hidden: once a time is readable, the
-trip can turn out to be too fast.
+Names are the exception: capitals hide how a name is spelled, so `mixed_case_recommended_field` writes the likeliest
+spelling, not a certain one. It follows the feed's other names and a list of common street words. A name stays as it is
+when a word can be an acronym or be written in two ways (`US`, `DE`, `MACDONALD`), but `LASALLE` becomes `Lasalle`, so
+read these edits before you apply them.
+
+Then validate the edited feed again. Rules that could not read a value before now can, so a fix can bring up a notice
+that was hidden: once a time is readable, the trip can turn out to be too fast; once a line break is gone, a name can
+turn out to be in capitals. Fix and validate until there are no edits left.
 
 What the edits do on real feeds, all of them applied and the feed validated again (DuckDB v2.0.0, 2 threads, on the Mac
 described under [Speed](#speed)):
@@ -116,11 +122,11 @@ described under [Speed](#speed)):
 |---|---|---|---|---|
 | BART | 0 | 146 → 12 | 2,004 | 0.1 s |
 | New York City Subway | 0 | 538 → 538 | 0 | 0.1 s |
-| New York City Subway (Mobility Database mdb-511) | 0 | 611 → 611 | 0 | 0.4 s |
-| San Diego MTS | 953 → 0 | 18,420 → 680 | 19,194 | 0.3 s |
-| MTA Brooklyn bus | 0 | 60,504 → 88 | 60,416 | 0.5 s |
+| New York City Subway (Mobility Database mdb-511) | 0 | 611 → 611 | 0 | 0.3 s |
+| San Diego MTS | 953 → 0 | 18,420 → 681 | 19,193 | 0.3 s |
+| MTA Brooklyn bus | 0 | 60,504 → 7,269 | 53,235 | 0.4 s |
 | MBTA | 0 | 1,996 → 1,608 | 400 | 0.5 s |
-| Chicago CTA | 102,962 → 0 | 96,311 → 7,893 | 193,049 | 4.6 s |
+| Chicago CTA | 102,962 → 0 | 96,311 → 6,162 | 194,780 | 5.0 s |
 | Budapest BKK | 1,883 → 1,725 | 7,585 → 7,171 | 581 | 0.6 s |
 
 ## Speed

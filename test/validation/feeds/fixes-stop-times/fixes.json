@@ -1,8 +1,8 @@
 [
- ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: a trip of the route has a pickup or drop-off window."],
- ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: a trip of the route has a pickup or drop-off window."],
- ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: a trip of the route has a pickup or drop-off window."],
- ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: a trip of the route has a pickup or drop-off window."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 3, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
  ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "Third Stop", "Use the name of the last stop."],
  ["missing_recommended_field", "trips.txt", 3, "update", "trip_headsign", null, "Third Stop", "Use the name of the last stop."],
  ["missing_recommended_field", "trips.txt", 4, "update", "trip_headsign", null, "Third Stop", "Use the name of the last stop."],

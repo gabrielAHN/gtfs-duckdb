@@ -1,9 +1,10 @@
 [
- ["mixed_case_recommended_field", "stops.txt", 2, "update", "stop_name", "MAIN ST & 1ST AVE", "Main St & 1st Ave", "Write the text in mixed case."],
- ["mixed_case_recommended_field", "stops.txt", 3, "update", "stop_name", "JFK BLVD", "JFK Blvd", "Write the text in mixed case."],
- ["mixed_case_recommended_field", "stops.txt", 4, "update", "stop_name", "LAKE OF THE WOODS", "Lake of the Woods", "Write the text in mixed case."],
- ["mixed_case_recommended_field", "stops.txt", 5, "update", "stop_name", "NW 23RD & HOYT", "NW 23rd & Hoyt", "Write the text in mixed case."],
- ["mixed_case_recommended_field", "stops.txt", 6, "update", "stop_name", "ST. MARY'S HOSPITAL", "St. Mary's Hospital", "Write the text in mixed case."],
- ["mixed_case_recommended_field", "stops.txt", 7, "update", "stop_name", "HENRY VIII PUB", "Henry VIII Pub", "Write the text in mixed case."],
- ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "Henry VIII Pub", "Use the name of the last stop."]
+ ["mixed_case_recommended_field", "stops.txt", 2, "update", "stop_name", "MAIN ST & 1ST AVE", "Main St & 1st Ave", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 4, "update", "stop_name", "LAKE OF THE WOODS", "Lake of the Woods", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 6, "update", "stop_name", "ST. MARY'S HOSPITAL", "St. Mary's Hospital", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 13, "update", "stop_name", "MCALLISTER ST", "McAllister St", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 15, "update", "stop_name", "O'HARE AIRPORT", "O'Hare Airport", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 16, "update", "stop_name", "HENRY VIII PARK", "Henry VIII Park", "Write the text in mixed case. Check how its names are spelled."],
+ ["mixed_case_recommended_field", "stops.txt", 17, "update", "stop_name", "NW 23RD & MAIN", "NW 23rd & Main", "Write the text in mixed case. Check how its names are spelled."],
+ ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "NW 23rd & Main", "Use the name of the last stop."]
 ]

@@ -1,0 +1,183 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 3,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_arrival_or_departure_time",
+   "notice": {
+    "arrivalTime": "09:30:00",
+    "csvRowNumber": 6,
+    "departureTime": "09:30:00",
+    "endPickupDropOffWindow": "10:00:00",
+    "startPickupDropOffWindow": "09:00:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "shape_id",
+    "childFilename": "trips.txt",
+    "csvRowNumber": 6,
+    "fieldValue": "SH_1",
+    "parentFieldName": "shape_id",
+    "parentFilename": "shapes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
+    "csvRowNumber": 17,
+    "fieldName": "stop_lat",
+    "fieldValue": "100,500",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "arrival_time",
+    "fieldValue": "12:10 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "departure_time",
+    "fieldValue": "12:10 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 4,
+    "locationType": "ENTRANCE",
+    "stopId": "E2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 3,
+    "routeId": "R2",
+    "routeLongName": "Event Shuttle",
+    "routeShortName": "Event"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 4,
+    "routeId": "R3",
+    "routeLongName": "5 Avenue Local",
+    "routeShortName": "5"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "start_and_end_range_out_of_order",
+   "notice": {
+    "csvRowNumber": 3,
+    "endFieldName": "end_date",
+    "endValue": "20260301",
+    "entityId": "WI",
+    "filename": "calendar.txt",
+    "startFieldName": "start_date",
+    "startValue": "20261201"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 10,
+    "parentStation": "ST1",
+    "stopId": "ST3",
+    "stopName": "Childless Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 8,
+    "parentStation": "ST1",
+    "stopId": "ST2",
+    "stopName": "Served Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "unused_shape",
+   "notice": {
+    "csvRowNumber": 2,
+    "shapeId": "SH1"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

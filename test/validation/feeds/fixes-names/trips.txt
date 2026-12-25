@@ -6,3 +6,5 @@ R4,SV,T4,
 R5,SV,T5,Paseo de la Reforma
 R6,SV,T6,Harbor View
 R7,SV,T7,
+R5,SV,T8,
+R6,SV,T9,

@@ -1,5 +1,6 @@
 [
  ["foreign_key_violation", "pathways.txt", 5, "update", "from_stop_id", "e1", "E1", "Write the id as stops.txt does."],
+ ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "Beta Station", "Use the name of the last stop."],
  ["station_with_parent_station", "stops.txt", 3, "update", "parent_station", "ST1", null, "Empty the parent station: a station cannot have one."],
  ["wrong_parent_location_type", "stops.txt", 4, "update", "location_type", "0", "1", "Mark H1 as a station: it is the parent of this location."],
  ["stop_access_specified_for_stop_with_no_parent_station", "stops.txt", 9, "update", "stop_access", "1", null, "Empty the stop access, which only a stop in a station can have."],

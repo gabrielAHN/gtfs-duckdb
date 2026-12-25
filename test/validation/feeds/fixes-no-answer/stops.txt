@@ -1,0 +1,17 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+ST1,Central Station,40.7500,-73.9800,1,
+E1,Main Entrance,40.7501,-73.9801,2,ST1
+E2,,40.7505,-73.9805,2,ST1
+N1,,40.7502,-73.9802,3,ST1
+N2,,40.7503,-73.9803,3,ST1
+P1,Central Platform,40.7504,-73.9804,0,ST1
+ST2,Served Station,40.7600,-73.9700,1,ST1
+P2,Served Platform,40.7601,-73.9701,0,ST2
+ST3,Childless Station,40.7700,-73.9600,1,ST1
+H1,Path Hub,40.7800,-73.9500,0,
+E3,Hub Entrance,40.7801,-73.9501,2,H1
+S1,First Stop,40.7900,-73.9400,0,
+S2,Second Stop,40.8000,-73.9300,0,
+S3,Third Stop,40.8100,-73.9200,0,
+S4,Far Child,40.9000,-73.8000,0,st1
+S5,Comma Stop,"100,500",-73.9100,0,

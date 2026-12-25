@@ -156,15 +156,6 @@
    "severity": "WARNING"
   },
   {
-   "code": "unused_station",
-   "notice": {
-    "csvRowNumber": 3,
-    "stopId": "ST2",
-    "stopName": "Beta Station"
-   },
-   "severity": "WARNING"
-  },
-  {
    "code": "wrong_parent_location_type",
    "notice": {
     "csvRowNumber": 5,

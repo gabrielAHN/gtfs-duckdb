@@ -1,0 +1,5 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,continuous_pickup,continuous_drop_off
+R1,A,1,Main Street,3,0,0
+R2,A,Event,Event Shuttle,3,,
+R3,A,5,5 Avenue Local,3,,
+R4,A,6,Sixth Route,3,,
