@@ -1,0 +1,7 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+S1,First Stop,40.7500,-73.9800,0,
+S2,Second Stop,40.7600,-73.9700,0,
+RT,Root Station,40.7900,-73.9400,1,
+E1,Root Entrance,40.7902,-73.9402,2,RT
+P1,Root Platform,40.7901,-73.9401,0,RT
+P2,Lower Platform,40.7903,-73.9403,0,RT

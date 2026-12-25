@@ -132,7 +132,8 @@ that was hidden: once a time is readable, the trip can turn out to be too fast; 
 turn out to be in capitals. Some fixes also wait until every row of a file can be read, because the row that cannot may
 hold another answer. A fix that needs all the rows of a trip, route, shape or stop waits for its ids too: while a stop
 time refers to a trip `t1` that is not there, trip `T1` gets no headsign from its last stop, because that row can be its
-last one. Fix and validate until there are no edits left.
+last one. And while two rows have one key (`duplicate_key`), the fixes that read one of them wait until you have deleted
+a row or changed its key. Fix and validate until there are no edits left.
 
 What the edits do on real feeds, all of them applied and the feed validated again (DuckDB v2.0.0, 2 threads, on the Mac
 described under [Speed](#speed)):

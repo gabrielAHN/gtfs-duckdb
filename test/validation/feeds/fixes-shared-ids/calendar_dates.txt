@@ -1,0 +1,5 @@
+service_id,date,exception_type
+SVD,20261201,1
+SVE,20261202,1
+SVE,20261202,2
+SVN,20261203,1

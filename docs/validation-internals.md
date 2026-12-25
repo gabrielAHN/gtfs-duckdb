@@ -353,7 +353,9 @@ A fix must:
    station") or the only one (the name of a stop, how the feed spells a word), it checks `gtfs_validation_parsed()` of
    the file that would have it, unless the rule of its notice does. Nor does a join find a row whose id is written
    differently (`t1` for `T1`): a fix that needs all the rows of an id checks `gtfs_vf_rows_known()`, and one that needs
-   the row an id refers to must not take a missing one for none;
+   the row an id refers to must not take a missing one for none. Of two rows with one key (`duplicate_key`) only a
+   person knows which is right: `gtfs_vf_rows_known()` is false for their id, and a fix that takes an answer from a row
+   of another id checks that id with `gtfs_vf_shared_ids()`;
 2. clear its notice, alone and together with all the others, and leave no notice more of any ERROR or WARNING code in
    its fixture and on the real feeds you try it on;
 3. in `new_value`, build on the earlier steps' edits of the same cell, because consumers keep only the last one. A

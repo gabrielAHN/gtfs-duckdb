@@ -2,9 +2,10 @@
 -- Macro section: only CREATE OR REPLACE MACRO statements (registered as gtfs extension functions). They read what
 -- PRAGMA gtfs_validate leaves in the session: gtfs_validation_notices and the typed rows gtfs_v_<table>.
 -- A fix is only offered when the data leaves one answer and the rule accepts the new value. A row the validator could
--- not read is not in gtfs_v_*, and one with an id the other file does not have can belong to another id. So a fix that
--- needs something to be absent, or the only one, checks gtfs_validation_parsed() of its files, unless the notice's own
--- rule does, and gtfs_vf_rows_known() of its ids.
+-- not read is not in gtfs_v_*, one with an id the other file does not have can belong to another id, and of two rows
+-- with one key only a person knows which is right. So a fix that needs something to be absent, or the only one, checks
+-- gtfs_validation_parsed() of its files, unless the notice's own rule does, and gtfs_vf_rows_known() of its ids. One
+-- that takes a value from another row checks gtfs_vf_shared_ids().
 -- gtfs_vf_* are helpers; each table one returns (code, notice, filename, csv_row_number, action, field, old_value,
 -- new_value, description).
 
@@ -149,14 +150,24 @@ CREATE OR REPLACE MACRO gtfs_vf_loose_id(id) AS (
        ELSE lower(id) END
 );
 
--- Whether all the rows of file `child` that refer to an id of file `parent` are known: both files can be read, and no
--- foreign_key_violation is about the same id written differently. The row of such an id can be one more of the trip,
--- route, shape or stop.
+-- The ids of a kind ('trip_id') that two rows share (duplicate_key): of a trip with two rows or with two stop times of
+-- one stop_sequence, a shape with two such points, a service with two rows or two of one date, a stop or route with two
+-- rows. How a word is spelled does not depend on which row is right, so gtfs_vf_recased() reads both.
+CREATE OR REPLACE MACRO gtfs_vf_shared_ids(kind) AS TABLE
+SELECT CASE WHEN contains(n.notice->>'$.fieldName1', ',') THEN regexp_replace(n.notice->>'$.fieldValue1', ',[^,]*$', '')
+            ELSE n.notice->>'$.fieldValue1' END AS id
+FROM gtfs_validation_notices n
+WHERE n.code = 'duplicate_key' AND split_part(n.notice->>'$.fieldName1', ',', 1) = kind;
+
+-- Whether all the rows of file `child` that refer to an id of file `parent` are known: both files can be read, no
+-- foreign_key_violation is about the same id written differently, and no two rows share the id. The row of an id
+-- written differently can be one more of the trip, route, shape or stop.
 CREATE OR REPLACE MACRO gtfs_vf_rows_known(id, parent, child) AS (
   gtfs_validation_parsed([parent, child])
   AND gtfs_vf_loose_id(id) NOT IN (
     SELECT gtfs_vf_loose_id(n.notice->>'$.fieldValue') FROM gtfs_validation_notices n
     WHERE n.code = 'foreign_key_violation' AND n.filename = child AND (n.notice->>'$.parentFilename') = parent)
+  AND id NOT IN (SELECT s.id FROM gtfs_vf_shared_ids(replace(parent, 's.txt', '_id')) s)
 );
 
 -- foreign_key_violation: the only id of the other file that is the same one written differently. A parent station must
@@ -188,7 +199,7 @@ parents AS (
   JOIN gtfs_v_stops p ON gtfs_vf_loose_id(p.stop_id) = gtfs_vf_loose_id(n.v) AND p.stop_id <> c.stop_id
     AND coalesce(p.location_type, 0) = CASE WHEN c.location_type = 4 THEN 0 ELSE 1 END
     AND coalesce(gtfs_validation_distance_m(c.stop_lat, c.stop_lon, p.stop_lat, p.stop_lon), 0) <= 1000
-  WHERE n.field = 'parent_station'
+  WHERE n.field = 'parent_station' AND p.stop_id NOT IN (SELECT s.id FROM gtfs_vf_shared_ids('stop_id') s)
 )
 SELECT n.code, n.notice, n.filename, n.csv_row_number, 'update' AS action, n.field, n.v AS old_value, h.id AS new_value,
   'Write the id as ' || (n.notice->>'$.parentFilename') || ' does.' AS description
@@ -439,7 +450,8 @@ paths AS (
     AND t.route_id IN (SELECT o.route_id FROM gtfs_v_trips o WHERE o.trip_headsign <> '')
   GROUP BY t.csv_row_number, t.route_id, t.direction_id, t.trip_headsign
 ),
--- Routes where another trip can show something else: one that can be of the route, or whose stops are not all known.
+-- Routes where another trip can show something else: one that can be of the route, one with two rows, or one whose
+-- stops are not all known.
 unclear AS (
   SELECT t.route_id FROM gtfs_v_trips t
   WHERE t.route_id IN (SELECT route_id FROM trips)
@@ -559,6 +571,7 @@ SELECT n.code, n.notice, 'stops.txt', s.csv_row_number, 'update', 'stop_url', s.
 FROM gtfs_validation_notices n
 JOIN gtfs_v_stops s ON s.csv_row_number = TRY_CAST(n.notice->>'$.stopCsvRowNumber' AS BIGINT)
 WHERE n.code = 'same_stop_and_route_url'
+  AND (n.notice->>'$.routeId') NOT IN (SELECT r.id FROM gtfs_vf_shared_ids('route_id') r)
 UNION ALL
 SELECT n.code, n.notice, 'routes.txt', r.csv_row_number, 'update', 'route_text_color',
   substr(gtfs_validation_color_text(r.route_text_color), 2),
@@ -579,7 +592,8 @@ SELECT n.code, n.notice, 'stops.txt', s.csv_row_number, 'update', 'parent_statio
   'Empty the parent station: a station cannot have one.'
 FROM gtfs_validation_notices n JOIN gtfs_v_stops s ON s.csv_row_number = n.csv_row_number
 WHERE n.code = 'station_with_parent_station'
-  AND EXISTS (SELECT 1 FROM gtfs_v_stops c WHERE c.parent_station = s.stop_id AND c.location_type IS DISTINCT FROM 4)
+  AND EXISTS (SELECT 1 FROM gtfs_v_stops c WHERE c.parent_station = s.stop_id AND c.location_type IS DISTINCT FROM 4
+                AND c.stop_id NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('stop_id') d))
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stop_times t WHERE t.stop_id = s.stop_id)
   AND gtfs_vf_rows_known(s.stop_id, 'stops.txt', 'stop_times.txt')
 UNION ALL
@@ -596,8 +610,12 @@ FROM gtfs_validation_notices n
 JOIN gtfs_v_stops p ON p.csv_row_number = TRY_CAST(n.notice->>'$.parentCsvRowNumber' AS BIGINT)
 WHERE n.code = 'wrong_parent_location_type' AND TRY_CAST(n.notice->>'$.expectedLocationType' AS INTEGER) = 1
   AND coalesce(p.location_type, 0) = 0 AND p.parent_station IS NULL
+  AND (n.notice->>'$.stopId') NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('stop_id') d)
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stops c
-                  WHERE gtfs_vf_loose_id(c.parent_station) = gtfs_vf_loose_id(p.stop_id) AND c.location_type = 4)
+                  WHERE c.location_type = 4
+                    AND (c.parent_station = p.stop_id
+                         OR (gtfs_vf_loose_id(c.parent_station) = gtfs_vf_loose_id(p.stop_id)
+                             AND c.parent_station NOT IN (SELECT o.stop_id FROM gtfs_v_stops o))))
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_stop_times t WHERE t.stop_id = p.stop_id)
   AND NOT EXISTS (SELECT 1 FROM gtfs_v_pathways w WHERE p.stop_id IN (w.from_stop_id, w.to_stop_id))
   AND gtfs_vf_rows_known(p.stop_id, 'stops.txt', 'stop_times.txt')
@@ -610,12 +628,16 @@ WHERE n.code = 'irrelevant_max_slope_set_for_pathway_mode';
 
 -- bidirectional_exit_gate: one-way, when the gate leads out as it is written and riders have another way in. It leads
 -- out when its end gets to an entrance without a gate and its start does not, or when its start is a platform or its end
--- the entrance. Written the other way round, the ends would have to be swapped too.
+-- the entrance. Written the other way round, the ends would have to be swapped too. A pathway with two rows, or a stop
+-- with two that a pathway leads to, can be a way in or out in one of them only.
 CREATE OR REPLACE MACRO gtfs_vf_exit_gates() AS TABLE
 WITH RECURSIVE gates AS (
   SELECT n.code, n.notice, p.csv_row_number, p.from_stop_id, p.to_stop_id
   FROM gtfs_validation_notices n JOIN gtfs_v_pathways p ON p.csv_row_number = n.csv_row_number
   WHERE n.code = 'bidirectional_exit_gate' AND gtfs_validation_parsed(['stops.txt', 'pathways.txt'])
+    AND NOT EXISTS (SELECT 1 FROM gtfs_vf_shared_ids('pathway_id'))
+    AND NOT EXISTS (SELECT 1 FROM gtfs_v_pathways w JOIN gtfs_vf_shared_ids('stop_id') d
+                    ON d.id IN (w.from_stop_id, w.to_stop_id))
 ),
 -- The ways through the stations once every exit gate is one-way.
 ways AS (
@@ -749,6 +771,7 @@ SELECT n.code, n.notice, 'calendar.txt' AS filename, c.csv_row_number, 'delete' 
   'Delete the row: the service only runs on the days calendar_dates.txt adds.' AS description
 FROM gtfs_validation_notices n JOIN gtfs_v_calendar c ON c.csv_row_number = n.csv_row_number
 WHERE n.code = 'service_has_no_active_day_of_the_week'
+  AND c.service_id NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('service_id') d)
   AND EXISTS (SELECT 1 FROM gtfs_v_calendar_dates d WHERE d.service_id = c.service_id AND d.exception_type = 1)
   AND EXISTS (SELECT 1 FROM gtfs_v_calendar o
               WHERE 1 IN (o.monday, o.tuesday, o.wednesday, o.thursday, o.friday, o.saturday, o.sunday));
@@ -800,6 +823,7 @@ CREATE OR REPLACE MACRO gtfs_vf_shapes() AS TABLE
 WITH repeated AS (
   SELECT n.code, n.notice, n.csv_row_number, n.notice->>'$.shapeId' AS shape_id FROM gtfs_validation_notices n
   WHERE n.code = 'equal_shape_distance_same_coordinates'
+    AND (n.notice->>'$.shapeId') NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('shape_id') d)
 ),
 kept AS (
   SELECT s.shape_id FROM gtfs_v_shapes s
@@ -867,9 +891,11 @@ served AS MATERIALIZED (
   FROM gtfs_v_stop_times s JOIN gtfs_v_trips t ON t.trip_id = s.trip_id
   WHERE s.shape_dist_traveled IS NOT NULL AND t.shape_id IN (SELECT shape_id FROM bad)
 ),
--- Shapes with a trip whose stops are not all known.
+-- Shapes with a trip whose stops are not all known, or with a stop that has two rows.
 unclear AS (
-  SELECT shape_id FROM served WHERE stop_id NOT IN (SELECT stop_id FROM gtfs_v_stops)
+  SELECT shape_id FROM served
+  WHERE stop_id NOT IN (SELECT stop_id FROM gtfs_v_stops)
+    OR stop_id IN (SELECT d.id FROM gtfs_vf_shared_ids('stop_id') d)
   UNION SELECT t.shape_id FROM gtfs_v_trips t
   WHERE t.shape_id IN (SELECT shape_id FROM bad) AND NOT gtfs_vf_rows_known(t.trip_id, 'trips.txt', 'stop_times.txt')
 ),
@@ -936,13 +962,14 @@ WITH n AS (
   WHERE n.code IN ('trip_distance_exceeds_shape_distance', 'trip_distance_exceeds_shape_distance_below_threshold')
     AND TRY_CAST(n.notice->>'$.geoDistanceToShape' AS DOUBLE) <= 100
     AND gtfs_vf_rows_known(n.notice->>'$.tripId', 'trips.txt', 'stop_times.txt')
+    AND (n.notice->>'$.shapeId') NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('shape_id') d)
 )
 SELECT n.code, n.notice, 'stop_times.txt' AS filename, min(s.csv_row_number) AS csv_row_number, 'update' AS action,
   'shape_dist_traveled' AS field, min(s.shape_dist_traveled)::VARCHAR AS old_value, n.shape_d AS new_value,
   'Put the last stop at the end of the shape.' AS description
 FROM n JOIN gtfs_v_stop_times s ON s.trip_id = n.trip_id AND s.shape_dist_traveled >= n.shape_d::DOUBLE
 GROUP BY n.code, n.notice, n.trip_id, n.shape_d
-HAVING count(*) = 1;
+HAVING count(*) = 1 AND min(s.stop_id) NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('stop_id') d);
 
 -- ---------------------------------------------------------------- all of them
 
