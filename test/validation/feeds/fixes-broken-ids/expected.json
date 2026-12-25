@@ -328,7 +328,7 @@
    "notice": {
     "childFieldName": "trip_id",
     "childFilename": "stop_times.txt",
-    "csvRowNumber": 33,
+    "csvRowNumber": 34,
     "fieldValue": "e1",
     "parentFieldName": "trip_id",
     "parentFilename": "trips.txt"
@@ -369,6 +369,15 @@
    "code": "missing_recommended_field",
    "notice": {
     "csvRowNumber": 14,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 18,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
    },
@@ -727,15 +736,6 @@
     "tripId": "N1"
    },
    "severity": "WARNING"
-  },
-  {
-   "code": "unsorted_stop_times",
-   "notice": {
-    "endCsvRowNumber": 34,
-    "startCsvRowNumber": 32,
-    "tripId": "E1"
-   },
-   "severity": "INFO"
   },
   {
    "code": "unused_shape",

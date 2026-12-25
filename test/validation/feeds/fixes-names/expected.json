@@ -59,7 +59,106 @@
   {
    "code": "missing_recommended_field",
    "notice": {
+    "csvRowNumber": 16,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 17,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 18,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 19,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
     "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 20,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 21,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 24,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 28,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 29,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 31,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 33,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
    },
@@ -98,6 +197,15 @@
     "filename": "shapes.txt"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 22,
+    "locationType": "STATION",
+    "stopId": "ST2"
+   },
+   "severity": "ERROR"
   },
   {
    "code": "missing_stop_name",
@@ -155,6 +263,16 @@
     "fieldName": "stop_name",
     "fieldValue": "DEKALB PLAZA",
     "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 22,
+    "fieldName": "trip_headsign",
+    "fieldValue": "POND VIEW LOOP",
+    "filename": "trips.txt"
    },
    "severity": "WARNING"
   },
@@ -438,6 +556,24 @@
     "stopName": "DEKALB PLAZA"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 43,
+    "startCsvRowNumber": 41,
+    "tripId": "T16"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 75,
+    "startCsvRowNumber": 74,
+    "tripId": "T31"
+   },
+   "severity": "INFO"
   }
  ],
  "oracle": "gtfs-validator 9.0.1 (6bc66da)"

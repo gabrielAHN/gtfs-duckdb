@@ -120,10 +120,10 @@ letters and not a common street word, such as `US` or `DE`) or can be written in
 of five letters or more is written as a word, also a name with a capital inside or a long acronym: `LASALLE` becomes
 `Lasalle`, and `SEPTA` becomes `Septa`. Read these edits before you apply them.
 
-A trip without a headsign gets the one its stops show (`stop_headsign`), else the one of the route's other trips with the
-same stops in the same direction, else the name of its last stop. It gets none when that name does not say where the trip
-goes: the trip has another stop of that name, or the route's other trips that end there, or at another stop of that name,
-show something else.
+A trip without a headsign gets the one its stops show (`stop_headsign`), else the one of the route's other trips with
+the same stops in the same direction (their own, or the one their stops show), else the name of its last stop. It gets
+none when that name does not say where the trip goes: the trip has another stop of that name, or the route's other trips
+that end there, or at another stop of that name, show something else.
 
 A time more than 12 hours before the one it follows is a time after midnight: `23:50:00`, then `00:10:00`, becomes
 `24:10:00`, and a pickup window from `22:00:00` to `01:00:00` ends at `25:00:00`. A shorter step back has no fix.
@@ -132,12 +132,13 @@ A color of one, two, four or five digits gets back the leading zeros that a spre
 `004080`. Three digits stay as they are, because `123` can also be short for `112233`.
 
 Then validate the edited feed again. Rules that could not read a value before now can, so a fix can bring up a notice
-that was hidden: once a time is readable, the trip can turn out to be too fast; once a line break is gone, a name can
-turn out to be in capitals. Some fixes also wait until every row of a file can be read, because the row that cannot may
-hold another answer. A fix that needs all the rows of a trip, route, shape or stop waits for its ids too: while a stop
-time refers to a trip `t1` that is not there, trip `T1` gets no headsign from its last stop, because that row can be its
-last one. And while two rows have one key (`duplicate_key`), the fixes that read one of them wait until you have deleted
-a row or changed its key. Fix and validate until there are no edits left.
+that was hidden: once a time is readable, or a stop time has its trip's id again, the trip can turn out to be too fast
+or to overlap another one of its block; once a line break is gone, a name can turn out to be in capitals. Some fixes
+also wait until every row of a file can be read, because the row that cannot may hold another answer. A fix that needs
+all the rows of a trip, route, shape or stop waits for its ids too: while a stop time refers to a trip `t1` that is not
+there, trip `T1` gets no headsign from its last stop, because that row can be its last one. And while two rows have one
+key (`duplicate_key`), the fixes that read one of them wait until you have deleted a row or changed its key. Fix and
+validate until there are no edits left.
 
 What the edits do on real feeds, all of them applied and the feed validated again (DuckDB v2.0.0, 2 threads, on the Mac
 described under [Speed](#speed)):

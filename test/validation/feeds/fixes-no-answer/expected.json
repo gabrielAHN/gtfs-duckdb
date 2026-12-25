@@ -11,6 +11,20 @@
    "severity": "ERROR"
   },
   {
+   "code": "decreasing_or_equal_stop_time_distance",
+   "notice": {
+    "csvRowNumber": 50,
+    "prevCsvRowNumber": 49,
+    "prevShapeDistTraveled": 1500.0,
+    "prevStopSequence": 1,
+    "shapeDistTraveled": 1400.0,
+    "stopId": "S2",
+    "stopSequence": 2,
+    "tripId": "T18"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "duplicate_key",
    "notice": {
     "fieldName1": "stop_id",
@@ -29,6 +43,36 @@
     "departureTime": "09:30:00",
     "endPickupDropOffWindow": "10:00:00",
     "startPickupDropOffWindow": "09:00:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_arrival_or_departure_time",
+   "notice": {
+    "arrivalTime": "19:30:00",
+    "csvRowNumber": 44,
+    "endPickupDropOffWindow": "20:00:00",
+    "startPickupDropOffWindow": "19:00:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_arrival_or_departure_time",
+   "notice": {
+    "arrivalTime": "21:30:00",
+    "csvRowNumber": 55,
+    "endPickupDropOffWindow": "22:30:00",
+    "startPickupDropOffWindow": "21:00:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 53,
+    "departureTime": "20:50:00",
+    "endPickupDropOffWindow": "22:00:00",
+    "startPickupDropOffWindow": "20:00:00"
    },
    "severity": "ERROR"
   },
@@ -193,6 +237,78 @@
     "childFilename": "stop_times.txt",
     "csvRowNumber": 40,
     "fieldValue": "t15",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 44,
+    "fieldValue": "t16",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 45,
+    "fieldValue": "t16",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 48,
+    "fieldValue": "t17",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 51,
+    "fieldValue": "t18",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 53,
+    "fieldValue": "t19",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 56,
+    "fieldValue": "t20",
     "parentFieldName": "trip_id",
     "parentFilename": "trips.txt"
    },
@@ -442,6 +558,36 @@
    "severity": "ERROR"
   },
   {
+   "code": "stop_time_timepoint_without_times",
+   "notice": {
+    "csvRowNumber": 44,
+    "specifiedField": "departure_time",
+    "stopSequence": 2,
+    "tripId": "t16"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_timepoint_without_times",
+   "notice": {
+    "csvRowNumber": 53,
+    "specifiedField": "arrival_time",
+    "stopSequence": 2,
+    "tripId": "t19"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_timepoint_without_times",
+   "notice": {
+    "csvRowNumber": 55,
+    "specifiedField": "departure_time",
+    "stopSequence": 1,
+    "tripId": "T20"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "stop_time_with_arrival_before_previous_departure_time",
    "notice": {
     "arrivalTime": "00:15:00",
@@ -449,6 +595,47 @@
     "departureTime": "13:00:00",
     "prevCsvRowNumber": 7,
     "tripId": "T3"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "19:40:00",
+    "csvRowNumber": 47,
+    "departureTime": "20:00:00",
+    "prevCsvRowNumber": 46,
+    "tripId": "T17"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 44,
+    "specifiedField": "arrival_time",
+    "stopSequence": 2,
+    "tripId": "t16"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 53,
+    "specifiedField": "departure_time",
+    "stopSequence": 2,
+    "tripId": "t19"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_only_arrival_or_departure_time",
+   "notice": {
+    "csvRowNumber": 55,
+    "specifiedField": "arrival_time",
+    "stopSequence": 1,
+    "tripId": "T20"
    },
    "severity": "ERROR"
   },
@@ -558,6 +745,31 @@
     "tripId": "T15"
    },
    "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 54,
+    "startCsvRowNumber": 52,
+    "tripId": "T19"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unusable_trip",
+   "notice": {
+    "csvRowNumber": 17,
+    "tripId": "T16"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unusable_trip",
+   "notice": {
+    "csvRowNumber": 21,
+    "tripId": "T20"
+   },
+   "severity": "WARNING"
   },
   {
    "code": "unused_shape",

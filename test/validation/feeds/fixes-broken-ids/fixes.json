@@ -1,5 +1,5 @@
 [
- ["foreign_key_violation", "stop_times.txt", 33, "update", "trip_id", "e1", "E1", "Write the id as trips.txt does."],
+ ["foreign_key_violation", "stop_times.txt", 34, "update", "trip_id", "e1", "E1", "Write the id as trips.txt does."],
  ["foreign_key_violation", "stop_times.txt", 37, "update", "trip_id", "bk", "BK", "Write the id as trips.txt does."],
  ["forbidden_continuous_pickup_drop_off", "routes.txt", 8, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
  ["forbidden_continuous_pickup_drop_off", "routes.txt", 8, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],

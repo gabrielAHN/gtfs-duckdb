@@ -168,6 +168,17 @@
    "code": "duplicate_key",
    "notice": {
     "fieldName1": "stop_id",
+    "fieldValue1": "S6",
+    "filename": "stops.txt",
+    "newCsvRowNumber": 36,
+    "oldCsvRowNumber": 35
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "stop_id",
     "fieldValue1": "ST",
     "filename": "stops.txt",
     "newCsvRowNumber": 13,
@@ -521,6 +532,15 @@
     "csvRowNumber": 2,
     "fieldName": "length",
     "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 26,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
    },
    "severity": "WARNING"
   },

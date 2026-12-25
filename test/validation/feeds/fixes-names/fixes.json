@@ -12,6 +12,7 @@
  ["mixed_case_recommended_field", "stops.txt", 18, "update", "stop_name", "SEPTA STATION", "SEPTA Station", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["mixed_case_recommended_field", "stops.txt", 21, "update", "stop_name", "DEKALB PLAZA", "Dekalb Plaza", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["mixed_case_recommended_field", "trips.txt", 3, "update", "trip_headsign", "DOWNTOWN VIA MAIN STREET", "Downtown via Main Street", "Write the text in mixed case. This is its likeliest spelling: check it."],
+ ["mixed_case_recommended_field", "trips.txt", 22, "update", "trip_headsign", "POND VIEW LOOP", "Pond View Loop", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["route_long_name_contains_short_name", "routes.txt", 2, "update", "route_long_name", "1 - Main Street Line", "Main Street Line", "Remove the short name from the long name."],
  ["route_long_name_contains_short_name", "routes.txt", 3, "update", "route_desc", "Flatbush Avenue", null, "Empty the description, which repeats the new long name."],
  ["route_long_name_contains_short_name", "routes.txt", 3, "update", "route_long_name", "B41 (Flatbush Avenue)", "Flatbush Avenue", "Remove the short name from the long name."],
@@ -32,5 +33,8 @@
  ["missing_recommended_field", "trips.txt", 9, "update", "trip_headsign", null, "Downtown", "Use the headsign its stops show."],
  ["missing_recommended_field", "trips.txt", 10, "update", "trip_headsign", null, "Harbor View", "Use the headsign of the route's other trips with the same stops."],
  ["missing_recommended_field", "trips.txt", 14, "update", "trip_headsign", null, "Clockwise", "Use the headsign of the route's other trips with the same stops."],
- ["missing_recommended_field", "trips.txt", 15, "update", "trip_headsign", null, "Mill Pond", "Use the name of the last stop."]
+ ["missing_recommended_field", "trips.txt", 15, "update", "trip_headsign", null, "Mill Pond", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 16, "update", "trip_headsign", null, "Downtown", "Use the headsign its stops show."],
+ ["missing_recommended_field", "trips.txt", 17, "update", "trip_headsign", null, "Downtown", "Use the headsign of the route's other trips with the same stops."],
+ ["missing_recommended_field", "trips.txt", 24, "update", "trip_headsign", null, "Pond View Loop", "Use the headsign of the route's other trips with the same stops."]
 ]

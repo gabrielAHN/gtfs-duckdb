@@ -214,27 +214,28 @@ unfit AS (
     OR (coalesce(location_type, 0) = 0 AND gtfs_vf_loose_id(stop_id) IN (
           SELECT gtfs_vf_loose_id(c.parent_station) FROM gtfs_v_stops c WHERE c.parent_station IS NOT NULL))
 ),
+-- A stop time that has one of its two times has both once that is fixed: here the one stands for the other.
 calls AS (
-  SELECT gtfs_vf_loose_id(t.trip_id) AS loose, t.trip_id, t.stop_sequence, t.csv_row_number,
+  SELECT gtfs_vf_loose_id(t.trip_id) AS loose, t.trip_id, t.stop_sequence,
+    gtfs_vr_stoptimes_order_key(t.stop_sequence, t.csv_row_number) AS k,
     coalesce(t.arrival_time, t.departure_time) AS a, coalesce(t.departure_time, t.arrival_time) AS d,
     t.shape_dist_traveled AS dist
   FROM gtfs_v_stop_times t
   WHERE t.trip_id IN (SELECT v FROM wanted WHERE parent = 'trips' UNION ALL SELECT id FROM hit WHERE parent = 'trips')
 ),
--- Each stop time of a trip written in several ways, with the last time and distance before it.
-steps AS (
-  SELECT c.loose, c.trip_id, c.a, c.dist,
-    last_value(CASE WHEN c.d IS NOT NULL THEN {'id': c.trip_id, 'v': c.d} END IGNORE NULLS) OVER w AS left_at,
-    last_value(CASE WHEN c.dist IS NOT NULL THEN {'id': c.trip_id, 'v': c.dist} END IGNORE NULLS) OVER w AS come_to
-  FROM calls c WHERE c.loose IN (SELECT loose FROM calls GROUP BY loose HAVING min(trip_id) <> max(trip_id))
-  WINDOW w AS (PARTITION BY c.loose ORDER BY coalesce(c.stop_sequence, 0), c.csv_row_number
-               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+-- In the trips written in several ways: the stop times that go back behind any earlier one. Only these, which are few,
+-- are then compared one by one with those written in another way.
+back AS (
+  SELECT c.loose, c.trip_id, c.k, c.a, c.dist FROM calls c
+  WHERE c.loose IN (SELECT loose FROM calls GROUP BY loose HAVING min(trip_id) <> max(trip_id))
+  WINDOW w AS (PARTITION BY c.loose ORDER BY c.k ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+  QUALIFY c.a < max(c.d) OVER w OR c.dist <= max(c.dist) OVER w
 ),
 mixed AS (
   SELECT loose FROM calls GROUP BY loose, stop_sequence HAVING count(*) > 1
   UNION
-  SELECT loose FROM steps
-  WHERE (left_at.id <> trip_id AND a < left_at.v) OR (come_to.id <> trip_id AND dist <= come_to.v)
+  SELECT b.loose FROM back b JOIN calls c ON c.loose = b.loose AND c.trip_id <> b.trip_id AND c.k < b.k
+    AND (b.a < c.d OR b.dist <= c.dist)
 )
 SELECT n.code, n.notice, n.filename, n.csv_row_number, 'update' AS action, n.field, n.v AS old_value, h.id AS new_value,
   'Write the id as ' || (n.notice->>'$.parentFilename') || ' does.' AS description
@@ -450,12 +451,11 @@ calls AS (
   SELECT s.trip_id, s.stop_id, s.stop_headsign, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number) AS k
   FROM gtfs_v_stop_times s WHERE s.trip_id IN (SELECT trip_id FROM trips)
 ),
--- The first row of each stop_id, as the validator takes it. is_clear: no other row of the id has another name or parent.
+-- The first row of each stop_id, as the validator takes it. is_clear: it is the only one.
 stops AS (
   SELECT f.stop_id, f.parent_station, nullif(f.stop_name, '') AS stop_name, n.is_clear
   FROM gtfs_vr_stops_first() f
-  JOIN (SELECT stop_id, count(DISTINCT {'name': stop_name, 'parent': parent_station}) = 1 AS is_clear
-        FROM gtfs_v_stops GROUP BY stop_id) n ON n.stop_id = f.stop_id
+  JOIN (SELECT stop_id, count(*) = 1 AS is_clear FROM gtfs_v_stops GROUP BY stop_id) n ON n.stop_id = f.stop_id
 ),
 -- place and name are NULL when the station is not known.
 stop_names AS (
@@ -471,44 +471,56 @@ stop_names AS (
 -- the headsign of the route's other trips that make the same stops in the same direction, else the name of its last
 -- stop, unless an earlier stop has it too (or no name that is known) or the route's other trips that end there, or at
 -- another stop of that name, show something else: a loop, or an express. Two headsigns are no answer.
+-- What another trip shows is its headsign, or without one that of its stops, as the fix of its own row leaves it. So a
+-- trip that gets a headsign gets the same one after the others are fixed.
 last_calls AS (
   SELECT trip_id, max(k) AS k, arg_max({'id': stop_id}, k).id AS stop_id, nullif(max(stop_headsign), '') AS shown,
     min(stop_headsign) = max(stop_headsign)
       AND coalesce(min(k) FILTER (WHERE stop_headsign IS NULL) = max(k), true) AS is_one
   FROM calls GROUP BY trip_id
 ),
--- The stops of each trip, by station, on the routes where some trips have a headsign and others need one. is_known: all
--- of them are stops (a flex zone is none). is_clear: the station of each stop is known.
+-- What each trip shows, on the routes where a trip and its stops show nothing. is_one: not two headsigns.
+shows AS (
+  SELECT t.csv_row_number, t.trip_id, t.route_id, t.direction_id,
+    CASE WHEN t.trip_headsign <> '' THEN coalesce(h.new_value, t.trip_headsign) ELSE l.shown END AS headsign,
+    CASE WHEN t.trip_headsign <> '' THEN true ELSE l.is_one END AS is_one
+  FROM gtfs_v_trips t LEFT JOIN last_calls l ON l.trip_id = t.trip_id LEFT JOIN recased h ON h.value = t.trip_headsign
+  WHERE t.route_id IN (SELECT x.route_id FROM trips x JOIN last_calls l ON l.trip_id = x.trip_id WHERE l.shown IS NULL)
+),
+-- The stops of these trips, by station, when one of the route shows something. is_known: all of them are stops (a flex
+-- zone is none). is_clear: the station of each stop is known. The list is sorted last: see gtfs_vr_stoptimes_order_key.
 paths AS (
-  SELECT t.csv_row_number, t.route_id, t.direction_id, nullif(t.trip_headsign, '') AS headsign,
-    list(coalesce(n.place, s.stop_id) ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number) AS places,
+  SELECT t.csv_row_number, t.route_id, t.direction_id, t.headsign, t.is_one,
+    list_transform(list_sort(list({'k': gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number),
+                                   'place': coalesce(n.place, s.stop_id)})), lambda x: x.place) AS places,
     arg_max({'name': n.name}, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number)).name AS end_name,
     count(s.stop_id) = count(*) AS is_known, count(s.stop_id) = count(n.place) AS is_clear
-  FROM gtfs_v_trips t JOIN gtfs_v_stop_times s ON s.trip_id = t.trip_id
+  FROM shows t JOIN gtfs_v_stop_times s ON s.trip_id = t.trip_id
   LEFT JOIN stop_names n ON n.stop_id = s.stop_id
-  WHERE t.route_id IN (SELECT x.route_id FROM trips x JOIN last_calls l ON l.trip_id = x.trip_id WHERE l.shown IS NULL)
-    AND t.route_id IN (SELECT o.route_id FROM gtfs_v_trips o WHERE o.trip_headsign <> '')
-  GROUP BY t.csv_row_number, t.route_id, t.direction_id, t.trip_headsign
+  WHERE t.route_id IN (SELECT route_id FROM shows WHERE headsign IS NOT NULL)
+  GROUP BY t.csv_row_number, t.route_id, t.direction_id, t.headsign, t.is_one
 ),
 -- Routes where another trip can show something else: one that can be of the route, one with two rows, or one whose
--- stops are not all known.
+-- stop times or stations are not all known.
 unclear AS (
   SELECT t.route_id FROM gtfs_v_trips t
   WHERE t.route_id IN (SELECT route_id FROM trips)
-    AND (NOT gtfs_vf_rows_known(t.route_id, 'routes.txt', 'trips.txt')
-         OR (t.trip_headsign <> '' AND NOT gtfs_vf_rows_known(t.trip_id, 'trips.txt', 'stop_times.txt')))
+    AND NOT (gtfs_vf_rows_known(t.route_id, 'routes.txt', 'trips.txt')
+             AND gtfs_vf_rows_known(t.trip_id, 'trips.txt', 'stop_times.txt'))
   UNION SELECT route_id FROM paths WHERE headsign IS NOT NULL AND NOT is_clear
 ),
 same_way AS (
-  SELECT route_id, direction_id, places, min(headsign) AS name, min(headsign) = max(headsign) AS is_one
+  SELECT route_id, direction_id, places, min(headsign) AS name,
+    bool_and(is_one) AND min(headsign) = max(headsign) AS is_one
   FROM paths WHERE headsign IS NOT NULL AND is_known GROUP BY route_id, direction_id, places
 ),
--- What the route's trips show that end at the last stop of a trip, or at another stop of its name.
+-- Whether all the route's trips that end at the last stop of a trip, or at another stop of its name, show that name.
 same_end AS (
-  SELECT x.route_id, x.stop_id, min(e.headsign) AS name, min(e.headsign) = max(e.headsign) AS is_one
+  SELECT x.route_id, x.stop_id, bool_and(e.is_one AND gtfs_validation_equals_ignore_case(e.headsign, n.name)) AS agrees
   FROM (SELECT DISTINCT t.route_id, l.stop_id FROM trips t JOIN last_calls l ON l.trip_id = t.trip_id) x
   JOIN stop_names n ON n.stop_id = x.stop_id
-  JOIN (SELECT DISTINCT route_id, places[-1] AS place, end_name, headsign FROM paths WHERE headsign IS NOT NULL) e
+  JOIN (SELECT DISTINCT route_id, places[-1] AS place, end_name, headsign, is_one FROM paths
+        WHERE headsign IS NOT NULL) e
     ON e.route_id = x.route_id AND (e.place = n.place OR gtfs_validation_equals_ignore_case(e.end_name, n.name))
   GROUP BY x.route_id, x.stop_id
 ),
@@ -517,15 +529,14 @@ named AS (
     CASE WHEN l.shown IS NOT NULL THEN 1 WHEN w.name IS NOT NULL THEN 2 ELSE 3 END AS source,
     CASE WHEN l.shown IS NOT NULL THEN CASE WHEN l.is_one THEN l.shown END
          WHEN t.route_id IN (SELECT route_id FROM unclear) THEN NULL
-         WHEN w.name IS NOT NULL THEN CASE WHEN w.is_one THEN coalesce(h.new_value, w.name) END
-         WHEN e.name IS NULL OR (e.is_one AND gtfs_validation_equals_ignore_case(e.name, n.name)) THEN n.name END AS name
+         WHEN w.name IS NOT NULL THEN CASE WHEN w.is_one THEN w.name END
+         WHEN coalesce(e.agrees, true) THEN n.name END AS name
   FROM trips t JOIN last_calls l ON l.trip_id = t.trip_id
   LEFT JOIN stop_names n ON n.stop_id = l.stop_id
   LEFT JOIN paths p ON p.csv_row_number = t.csv_row_number AND p.is_known
   LEFT JOIN same_way w ON w.route_id = p.route_id AND w.direction_id IS NOT DISTINCT FROM p.direction_id
     AND w.places = p.places
   LEFT JOIN same_end e ON e.route_id = t.route_id AND e.stop_id = l.stop_id
-  LEFT JOIN recased h ON h.value = w.name
 ),
 destinations AS (
   SELECT d.csv_row_number, d.source, d.name FROM named d

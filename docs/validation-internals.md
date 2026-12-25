@@ -363,7 +363,10 @@ A fix must:
 4. give rows that depend on each other the same `notice`, so a consumer that fixes one notice gets all of them. The
    distances of shape points are the exception. Each edit is under one notice of its code, and a consumer makes all the
    edits of the code: listed under every notice that needs them, they would grow with the square of the points that
-   share a distance.
+   share a distance;
+5. have the same value after other fixes are made, because a consumer can make them one at a time and keep the rest. So
+   read a value that another fix writes as that fix leaves it: a name in mixed case, or for a trip without a headsign
+   the one its stops show.
 
 To add a code, add it to `gtfs_vf_codes()` and to a group's macro, put a row that has a fix and one that looks like it
 but has none in a `fixes-*` fixture, and list the code in [validation.md](validation.md#fixes).
