@@ -134,7 +134,7 @@ described under [Speed](#speed)):
 | San Diego MTS | 953 → 0 | 18,420 → 681 | 19,193 | 0.3 s |
 | MTA Brooklyn bus | 0 | 60,504 → 7,269 | 53,235 | 0.4 s |
 | MBTA | 0 | 1,996 → 1,608 | 400 | 0.5 s |
-| Chicago CTA | 102,962 → 0 | 96,311 → 6,162 | 194,780 | 5.0 s |
+| Chicago CTA | 102,962 → 0 | 96,311 → 6,162 | 194,780 | 3.6 s |
 | Budapest BKK | 1,883 → 1,725 | 7,585 → 7,171 | 581 | 0.6 s |
 
 ## Speed
