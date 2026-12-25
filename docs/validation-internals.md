@@ -348,9 +348,10 @@ the notice's own text. `gtfs_vf_codes()` lists the codes in the order their edit
 A fix must:
 
 1. come from the feed's data alone and be the only answer. Two ids that differ only in case are no answer for a third.
+   Two values that contradict each other are none either: a swap clears the notice, but so does changing one of them.
    A rejected row is not among the typed rows. So when a fix needs something to be absent ("no trip stops at this
-   station") or the only one (the name of a stop), it checks `gtfs_validation_parsed()` of the file that would have it,
-   unless the rule of its notice does;
+   station") or the only one (the name of a stop, how the feed spells a word), it checks `gtfs_validation_parsed()` of
+   the file that would have it, unless the rule of its notice does;
 2. clear its notice, alone and together with all the others, and leave no notice more of any ERROR or WARNING code in
    its fixture and on the real feeds you try it on;
 3. in `new_value`, build on the earlier steps' edits of the same cell, because consumers keep only the last one. A

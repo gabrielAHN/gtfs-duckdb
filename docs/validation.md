@@ -89,7 +89,8 @@ Each row is one edit:
 
 A notice has a fix only when the data leaves one answer and the rule accepts it. `route-5` in `trips.txt` becomes
 `Route-5` when that is the only route it can be; `01/02/2026` stays, because it can be a day in January or February. A
-service that ends before it starts stays too: its dates can be swapped, or one of them can have the wrong year.
+service that ends before it starts stays too: its dates can be swapped, or one of them can have the wrong year. So does
+an arrival a few minutes after its own departure: the two can be swapped, or either can be wrong.
 `gtfs_validation_fixable_codes()` lists the 44 of the 111 codes that can have one, and what it does:
 
 | Edit | Codes |
@@ -98,7 +99,7 @@ service that ends before it starts stays too: its dates can be swapped, or one o
 | Write the id as the other file does | `foreign_key_violation` |
 | Write a name in mixed case, without text it repeats, or as a related row has it | `mixed_case_recommended_field`, `route_long_name_contains_short_name`, `route_short_name_too_long`, `missing_stop_name`, `missing_recommended_field` (a trip's headsign) |
 | Empty a value that is not allowed there or repeats another | `same_name_and_description_for_route`, `same_name_and_description_for_stop`, `same_stop_and_route_url`, `number_out_of_range`, `forbidden_continuous_pickup_drop_off`, `station_with_parent_station`, `stop_access_specified_for_stop_with_no_parent_station`, `stop_access_specified_for_incorrect_location`, `irrelevant_max_slope_set_for_pathway_mode`, `forbidden_arrival_or_departure_time`, `forbidden_shape_dist_traveled` |
-| Write the value the other rows and columns call for | `route_color_contrast`, `wrong_parent_location_type`, `bidirectional_exit_gate`, `stop_time_with_only_arrival_or_departure_time`, `missing_trip_edge`, `stop_time_timepoint_without_times`, `missing_timepoint_value`, `invalid_pickup_drop_off_window`, `start_and_end_range_out_of_order` (an arrival after its departure), `stop_time_with_arrival_before_previous_departure_time` |
+| Write the value the other rows and columns call for | `route_color_contrast`, `wrong_parent_location_type`, `bidirectional_exit_gate`, `stop_time_with_only_arrival_or_departure_time`, `missing_trip_edge`, `stop_time_timepoint_without_times`, `missing_timepoint_value`, `invalid_pickup_drop_off_window`, `start_and_end_range_out_of_order` (a departure after midnight), `stop_time_with_arrival_before_previous_departure_time` |
 | Write distances that grow along the shape | `equal_shape_distance_diff_coordinates`, `equal_shape_distance_diff_coordinates_distance_below_threshold`, `trip_distance_exceeds_shape_distance`, `trip_distance_exceeds_shape_distance_below_threshold` |
 | Delete a row nothing needs | `empty_row`, `duplicate_key` (an exact copy), `equal_shape_distance_same_coordinates`, `unused_shape`, `service_has_no_active_day_of_the_week` |
 
@@ -106,15 +107,20 @@ The other codes have none, because the feed does not hold the answer (a missing 
 dates) or more than one would do (two stops too close to each other, a trip that is too fast).
 
 Names are the exception: capitals hide how a name is spelled, so `mixed_case_recommended_field` writes the likeliest
-spelling, not a certain one. It writes a word the way the feed's other names do. When they do not have the word, the name
-stays as it is if the word can be an acronym or a small word (up to four letters and not a common street word, such as
-`US` or `DE`) or can be written in two ways (`MACDONALD`). Any other word of five letters or more is written as a word,
-also a name with a capital inside or a long acronym: `LASALLE` becomes `Lasalle` and `SEPTA` becomes `Septa`. Read these
-edits before you apply them.
+spelling, not a certain one. It writes a word the way the feed's other names do, except those that are partly in capitals
+themselves, with a word of five letters or more next to another one (`KINGS HWY/E 35 St`). When they do not have the
+word, the name stays as it is if the word can be an acronym or a small word (up to four letters and not a common street
+word, such as `US` or `DE`) or can be written in two ways (`MACDONALD`). Any other word of five letters or more is
+written as a word, also a name with a capital inside or a long acronym: `LASALLE` becomes `Lasalle`, and `SEPTA` becomes
+`Septa` unless another name has it, as `SEPTA Regional Rail` does. Read these edits before you apply them.
 
 A trip without a headsign gets the one its stops show (`stop_headsign`), else the one of the route's other trips with the
 same stops in the same direction, else the name of its last stop. It gets none when that name does not say where the trip
-goes: the trip has another stop of that name, or the route's other trips that end there show something else.
+goes: the trip has another stop of that name, or the route's other trips that end there, or at another stop of that name,
+show something else.
+
+A time more than 12 hours before the one it follows is a time after midnight: `23:50:00`, then `00:10:00`, becomes
+`24:10:00`, and a pickup window from `22:00:00` to `01:00:00` ends at `25:00:00`. A shorter step back has no fix.
 
 A color of one, two, four or five digits gets back the leading zeros that a spreadsheet removes: `4080` becomes
 `004080`. Three digits stay as they are, because `123` can also be short for `112233`.

@@ -226,6 +226,15 @@
     "filename": "stops.txt"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 24,
+    "stopId": "S23",
+    "stopName": "Oak & 1st"
+   },
+   "severity": "WARNING"
   }
  ],
  "oracle": "gtfs-validator 9.0.1 (6bc66da)"

@@ -141,6 +141,16 @@
   {
    "code": "mixed_case_recommended_field",
    "notice": {
+    "csvRowNumber": 18,
+    "fieldName": "stop_name",
+    "fieldValue": "SEPTA STATION",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
     "csvRowNumber": 3,
     "fieldName": "stop_name",
     "fieldValue": "MAIN STREET",
@@ -371,6 +381,24 @@
     "csvRowNumber": 16,
     "stopId": "S14",
     "stopName": "CHURCH AV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 17,
+    "stopId": "S15",
+    "stopName": "SEPTA Regional Rail"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 18,
+    "stopId": "S16",
+    "stopName": "SEPTA STATION"
    },
    "severity": "WARNING"
   }

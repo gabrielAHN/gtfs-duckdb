@@ -17,3 +17,5 @@ S4,Far Child,40.9000,-73.8000,0,st1
 ST4,North Station,40.8200,-73.9100,1,
 ST4,North Terminal,40.8201,-73.9101,1,
 P4,,40.8202,-73.9102,0,ST4
+S5,Harbor Terminal,40.8300,-73.9000,0,
+S6,Harbor Terminal,40.8303,-73.9003,0,

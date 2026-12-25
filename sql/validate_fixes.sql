@@ -43,7 +43,7 @@ SELECT * FROM (VALUES
   (31, 'missing_timepoint_value', 'Write the timepoint an empty value stands for.'),
   (32, 'forbidden_shape_dist_traveled', 'Empty the distance.'),
   (33, 'invalid_pickup_drop_off_window', 'Count the hours after midnight on from 24.'),
-  (34, 'start_and_end_range_out_of_order', 'Swap the arrival and departure, or count the hours after midnight from 24.'),
+  (34, 'start_and_end_range_out_of_order', 'Count the hours after midnight on from 24.'),
   (35, 'stop_time_with_arrival_before_previous_departure_time', 'Count the hours after midnight on from 24.'),
   (36, 'service_has_no_active_day_of_the_week', 'Delete the calendar row: calendar_dates.txt has the days.'),
   (37, 'duplicate_key', 'Delete the identical copy of the row.'),
@@ -222,11 +222,13 @@ CREATE OR REPLACE MACRO gtfs_vf_small_words() AS (['and', 'at', 'for', 'from', '
 -- comma ("HARTFORD, CT"), "MACDONALD", one in letters other than Latin ones, whose capitals can hide accents, or any word
 -- in a feed that writes names as sentences ("Keleti pályaudvar"): it could be a name or not.
 -- Any other word of five letters or more is written as a word, also a name with a capital inside ("LASALLE") or a long
--- acronym ("SEPTA"): this is the likeliest spelling, not the only one.
+-- acronym ("SEPTA"): this is the likeliest spelling, not the only one. A row that cannot be read can hold another one,
+-- so no text is recased until every row with a name can.
 CREATE OR REPLACE MACRO gtfs_vf_recased() AS TABLE
 WITH reported AS (
   SELECT DISTINCT n.notice->>'$.fieldValue' AS value
   FROM gtfs_validation_notices n WHERE n.code = 'mixed_case_recommended_field'
+    AND gtfs_validation_parsed(['stops.txt', 'pathways.txt', 'routes.txt', 'trips.txt'])
 ),
 names AS (
   SELECT value, regexp_matches(value, gtfs_vf_mixed_word()) AS mixed FROM (
@@ -240,12 +242,18 @@ names AS (
     UNION SELECT trip_short_name FROM gtfs_v_trips
   ) WHERE EXISTS (SELECT 1 FROM reported) AND regexp_matches(value, '\p{L}{2}')
 ),
--- Not those of a name such as "McDONALD AV/CHURCH AV", which only its "Mc" makes a mixed-case one.
+-- Not those of a name that is partly in capitals, such as "McDONALD AV/CHURCH AV" or "KINGS HWY/E 35 St". One long word
+-- in capitals next to ordinary ones is an acronym: "SEPTA Regional Rail".
 words AS (
   SELECT word, i = 1 AS starts, count(*) AS uses
   FROM (SELECT unnest(cut) AS word, unnest(range(1, len(cut) + 1)) AS i
-        FROM (SELECT regexp_extract_all(value, '\p{L}+') AS cut FROM names
-              WHERE mixed AND NOT regexp_matches(value, '\p{Lu}{5}')))
+        FROM (SELECT value, regexp_extract_all(value, '[0-9]*\p{L}+') AS cut FROM names WHERE mixed)
+        WHERE NOT regexp_matches(value, '\p{Lu}{5}')
+           OR (len(list_filter(cut, lambda w: regexp_matches(w, '\p{Lu}{2}'))) = 1
+               AND len(list_filter(cut, lambda w: regexp_full_match(w, '\p{Lu}{5,}'))) = 1
+               AND len(list_filter(cut, lambda w: regexp_full_match(w, '\p{Lu}\p{Ll}+'))) > 0))
+  -- The end of a number is no word: "1st" does not say how "ST" is written.
+  WHERE regexp_full_match(word, '\p{L}+')
   GROUP BY word, starts
 ),
 style AS (
@@ -395,32 +403,39 @@ stop_names AS (
 ),
 -- Where each trip goes, as the feed says it best: the headsign all of its stops show (the last one can have none), else
 -- the headsign of the route's other trips that make the same stops in the same direction, else the name of its last
--- stop, unless an earlier stop has it too (or no name that is known) or the route's other trips that end there show
--- something else: a loop, or an express. Two headsigns are no answer.
+-- stop, unless an earlier stop has it too (or no name that is known) or the route's other trips that end there, or at
+-- another stop of that name, show something else: a loop, or an express. Two headsigns are no answer.
 last_calls AS (
   SELECT trip_id, max(k) AS k, arg_max({'id': stop_id}, k).id AS stop_id, nullif(max(stop_headsign), '') AS shown,
     min(stop_headsign) = max(stop_headsign)
       AND coalesce(min(k) FILTER (WHERE stop_headsign IS NULL) = max(k), true) AS is_one
   FROM calls GROUP BY trip_id
 ),
--- The stops of each trip, by station, on the routes where some trips have a headsign and others need one.
+-- The stops of each trip, by station, on the routes where some trips have a headsign and others need one. is_known: all
+-- of them are stops (a flex zone is none).
 paths AS (
   SELECT t.csv_row_number, t.route_id, t.direction_id, nullif(t.trip_headsign, '') AS headsign,
-    list(coalesce(n.place, s.stop_id) ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number) AS places
+    list(coalesce(n.place, s.stop_id) ORDER BY coalesce(s.stop_sequence, 0), s.csv_row_number) AS places,
+    arg_max({'name': n.name}, gtfs_vr_stoptimes_order_key(s.stop_sequence, s.csv_row_number)).name AS end_name,
+    count(s.stop_id) = count(*) AS is_known
   FROM gtfs_v_trips t JOIN gtfs_v_stop_times s ON s.trip_id = t.trip_id
   LEFT JOIN stop_names n ON n.stop_id = s.stop_id
   WHERE t.route_id IN (SELECT x.route_id FROM trips x JOIN last_calls l ON l.trip_id = x.trip_id WHERE l.shown IS NULL)
     AND t.route_id IN (SELECT o.route_id FROM gtfs_v_trips o WHERE o.trip_headsign <> '')
   GROUP BY t.csv_row_number, t.route_id, t.direction_id, t.trip_headsign
-  HAVING count(s.stop_id) = count(*)
 ),
 same_way AS (
   SELECT route_id, direction_id, places, min(headsign) AS name, min(headsign) = max(headsign) AS is_one
-  FROM paths WHERE headsign IS NOT NULL GROUP BY route_id, direction_id, places
+  FROM paths WHERE headsign IS NOT NULL AND is_known GROUP BY route_id, direction_id, places
 ),
+-- What the route's trips show that end at the last stop of a trip, or at another stop of its name.
 same_end AS (
-  SELECT route_id, places[-1] AS place, min(headsign) AS name, min(headsign) = max(headsign) AS is_one
-  FROM paths WHERE headsign IS NOT NULL GROUP BY route_id, places[-1]
+  SELECT x.route_id, x.stop_id, min(e.headsign) AS name, min(e.headsign) = max(e.headsign) AS is_one
+  FROM (SELECT DISTINCT t.route_id, l.stop_id FROM trips t JOIN last_calls l ON l.trip_id = t.trip_id) x
+  JOIN stop_names n ON n.stop_id = x.stop_id
+  JOIN (SELECT DISTINCT route_id, places[-1] AS place, end_name, headsign FROM paths WHERE headsign IS NOT NULL) e
+    ON e.route_id = x.route_id AND (e.place = n.place OR gtfs_validation_equals_ignore_case(e.end_name, n.name))
+  GROUP BY x.route_id, x.stop_id
 ),
 named AS (
   SELECT t.csv_row_number, t.trip_id, l.k,
@@ -430,10 +445,10 @@ named AS (
          WHEN e.name IS NULL OR (e.is_one AND gtfs_validation_equals_ignore_case(e.name, n.name)) THEN n.name END AS name
   FROM trips t JOIN last_calls l ON l.trip_id = t.trip_id
   LEFT JOIN stop_names n ON n.stop_id = l.stop_id
-  LEFT JOIN paths p ON p.csv_row_number = t.csv_row_number
+  LEFT JOIN paths p ON p.csv_row_number = t.csv_row_number AND p.is_known
   LEFT JOIN same_way w ON w.route_id = p.route_id AND w.direction_id IS NOT DISTINCT FROM p.direction_id
     AND w.places = p.places
-  LEFT JOIN same_end e ON e.route_id = t.route_id AND e.place = n.place
+  LEFT JOIN same_end e ON e.route_id = t.route_id AND e.stop_id = l.stop_id
   LEFT JOIN recased h ON h.value = w.name
 ),
 destinations AS (
@@ -650,8 +665,8 @@ WHERE n.code = 'invalid_pickup_drop_off_window'
 
 -- Times that go back within a trip. A step back of more than 12 hours is midnight: that time and every later one of
 -- the trip gain 24 hours, when all of them are then in order and at most 12 hours apart (a longer step forward says that
--- one time is wrong). Otherwise an arrival after its own departure is swapped with it, when both then fit between the
--- times before and after.
+-- one time is wrong). A shorter step back has no fix: an arrival after its own departure can be swapped with it, or
+-- either of the two can be wrong.
 CREATE OR REPLACE MACRO gtfs_vf_trip_times() AS TABLE
 WITH bad AS MATERIALIZED (
   SELECT n.code, n.notice, s.trip_id, s.csv_row_number
@@ -663,7 +678,7 @@ WITH bad AS MATERIALIZED (
 -- Each trip's times in order; a missing arrival or departure is the other one, as in gtfs_vf_stop_times().
 times AS (
   SELECT s.trip_id, s.csv_row_number, f.field, f.old_t, f.t,
-    row_number() OVER w AS i, lag(f.t) OVER w AS prev_t, lead(f.t) OVER w AS next_t, lead(f.t, 2) OVER w AS next_t2
+    row_number() OVER w AS i, lag(f.t) OVER w AS prev_t
   FROM gtfs_v_stop_times s,
     LATERAL (VALUES ('arrival_time', 1, s.arrival_time, coalesce(s.arrival_time, s.departure_time)),
                     ('departure_time', 2, s.departure_time, coalesce(s.departure_time, s.arrival_time))) f(field, o, old_t, t)
@@ -686,15 +701,7 @@ SELECT b.code, b.notice, 'stop_times.txt' AS filename, d.csv_row_number, 'update
   gtfs_validation_time_text(d.old_t) AS old_value, gtfs_validation_time_text(d.new_t) AS new_value,
   'Count the hours after midnight on from 24.' AS description
 FROM bad b JOIN next_day d ON d.trip_id = b.trip_id
-WHERE d.in_order AND d.day > 0
-UNION ALL
--- a: the arrival, whose next time is its own departure.
-SELECT b.code, b.notice, 'stop_times.txt', b.csv_row_number, 'update', f.field, gtfs_validation_time_text(f.old_t),
-  gtfs_validation_time_text(f.new_t), 'Swap the arrival and the departure time.'
-FROM bad b JOIN next_day a ON a.csv_row_number = b.csv_row_number AND a.field = 'arrival_time',
-  LATERAL (VALUES ('arrival_time', a.t, a.next_t), ('departure_time', a.next_t, a.t)) f(field, old_t, new_t)
-WHERE b.code = 'start_and_end_range_out_of_order' AND NOT a.in_order AND a.t - a.next_t BETWEEN 1 AND 43200
-  AND coalesce(a.prev_t <= a.next_t, true) AND coalesce(a.t <= a.next_t2, true);
+WHERE d.in_order AND d.day > 0;
 
 -- ---------------------------------------------------------------- calendar
 

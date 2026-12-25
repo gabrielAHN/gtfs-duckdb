@@ -91,6 +91,15 @@
   {
    "code": "missing_recommended_field",
    "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
     "csvRowNumber": 2,
     "fieldName": "length",
     "filename": "pathways.txt"

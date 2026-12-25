@@ -30,8 +30,6 @@
  ["start_and_end_range_out_of_order", "stop_times.txt", 6, "update", "departure_time", "00:01:00", "24:01:00", "Count the hours after midnight on from 24."],
  ["start_and_end_range_out_of_order", "stop_times.txt", 7, "update", "arrival_time", "00:15:00", "24:15:00", "Count the hours after midnight on from 24."],
  ["start_and_end_range_out_of_order", "stop_times.txt", 7, "update", "departure_time", "00:15:00", "24:15:00", "Count the hours after midnight on from 24."],
- ["start_and_end_range_out_of_order", "stop_times.txt", 9, "update", "arrival_time", "08:12:00", "08:10:00", "Swap the arrival and the departure time."],
- ["start_and_end_range_out_of_order", "stop_times.txt", 9, "update", "departure_time", "08:10:00", "08:12:00", "Swap the arrival and the departure time."],
  ["stop_time_with_arrival_before_previous_departure_time", "stop_times.txt", 3, "update", "arrival_time", "00:10:00", "24:10:00", "Count the hours after midnight on from 24."],
  ["stop_time_with_arrival_before_previous_departure_time", "stop_times.txt", 3, "update", "departure_time", "00:10:00", "24:10:00", "Count the hours after midnight on from 24."],
  ["stop_time_with_arrival_before_previous_departure_time", "stop_times.txt", 4, "update", "arrival_time", "00:20:00", "24:20:00", "Count the hours after midnight on from 24."],

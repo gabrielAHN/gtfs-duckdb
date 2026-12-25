@@ -9,6 +9,7 @@
  ["mixed_case_recommended_field", "stops.txt", 10, "update", "stop_name", "JFK AIRPORT", "JFK Airport", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["mixed_case_recommended_field", "stops.txt", 11, "update", "stop_name", "plaza de la villa", "Plaza de la Villa", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["mixed_case_recommended_field", "stops.txt", 16, "update", "stop_name", "CHURCH AV", "Church Av", "Write the text in mixed case. This is its likeliest spelling: check it."],
+ ["mixed_case_recommended_field", "stops.txt", 18, "update", "stop_name", "SEPTA STATION", "SEPTA Station", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["mixed_case_recommended_field", "trips.txt", 3, "update", "trip_headsign", "DOWNTOWN VIA MAIN STREET", "Downtown via Main Street", "Write the text in mixed case. This is its likeliest spelling: check it."],
  ["route_long_name_contains_short_name", "routes.txt", 2, "update", "route_long_name", "1 - Main Street Line", "Main Street Line", "Remove the short name from the long name."],
  ["route_long_name_contains_short_name", "routes.txt", 3, "update", "route_desc", "Flatbush Avenue", null, "Empty the description, which repeats the new long name."],

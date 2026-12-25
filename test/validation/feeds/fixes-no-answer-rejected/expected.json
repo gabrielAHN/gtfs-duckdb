@@ -120,6 +120,16 @@
    "severity": "WARNING"
   },
   {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 15,
+    "fieldName": "stop_name",
+    "fieldValue": "DEKALB AV",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
    "code": "start_and_end_range_out_of_order",
    "notice": {
     "csvRowNumber": 14,
