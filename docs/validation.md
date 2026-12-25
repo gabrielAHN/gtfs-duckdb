@@ -56,6 +56,73 @@ use. If automatic loading is turned off, run `LOAD json;` first.
 From the command line, [GTFS Tools](https://github.com/gabrielAHN/gtfs-tools) runs it on a zip, a folder or a URL:
 `gtfs-tools validate feed.zip`.
 
+## Fixes
+
+`gtfs_validation_fixes()` returns the edits that clear notices of the last validation, worked out from the feed's own
+data. It changes nothing: write the edits to the files, then validate them again.
+
+```sql
+PRAGMA gtfs_validate('feed');
+SELECT code, filename, csv_row_number, action, field, old_value, new_value
+FROM gtfs_validation_fixes()
+ORDER BY step, filename, csv_row_number;
+```
+
+| code | filename | csv_row_number | action | field | old_value | new_value |
+|---|---|---|---|---|---|---|
+| invalid_date | calendar.txt | 2 | update | start_date | 2026-01-05 | 20260105 |
+| mixed_case_recommended_field | stops.txt | 3 | update | stop_name | ATLANTIC AV/108 ST | Atlantic Av/108 St |
+| duplicate_key | stops.txt | 9 | delete | NULL | NULL | NULL |
+
+Each row is one edit:
+
+- `code`, `severity` and `notice` are the notice it is for. A notice can need several edits, and one edit can clear
+  several notices.
+- `filename` and `csv_row_number` are the record to edit: the one that ends on that line of the file. The header is
+  line 1, and a line break in a quoted value makes a record longer than a line.
+- `action` is `update`, which writes `new_value` in the column `field` (NULL: empty), or `delete`, which removes the
+  record. When the file has no such column, add it.
+- `old_value` is the value now. Numbers, dates and times are written as the validator reads them, so `1.50` is `1.5`.
+- `step` is the order the edits apply in, one number for each code. When several edits write one cell, the last one is
+  the result: it includes the ones before it. A deleted record needs none of its other edits.
+- `description` says what the edit does.
+
+A notice has a fix only when the data leaves one answer and the rule accepts it. `route-5` in `trips.txt` becomes
+`Route-5` when that is the only route it can be; `01/02/2026` stays, because it can be a day in January or February.
+`gtfs_validation_fixable_codes()` lists the 44 of the 111 codes that can have one, and what it does:
+
+| Edit | Codes |
+|---|---|
+| Write the value the way GTFS does | `leading_or_trailing_whitespaces`, `new_line_in_value`, `invalid_color`, `invalid_date`, `invalid_time`, `invalid_integer`, `invalid_float`, `invalid_timezone` |
+| Write the id as the other file does | `foreign_key_violation` |
+| Write a name in mixed case, without text it repeats, or as a related row has it | `mixed_case_recommended_field`, `route_long_name_contains_short_name`, `route_short_name_too_long`, `missing_stop_name`, `missing_recommended_field` (a trip's headsign) |
+| Empty a value that is not allowed there or repeats another | `same_name_and_description_for_route`, `same_name_and_description_for_stop`, `same_stop_and_route_url`, `number_out_of_range`, `forbidden_continuous_pickup_drop_off`, `station_with_parent_station`, `stop_access_specified_for_stop_with_no_parent_station`, `stop_access_specified_for_incorrect_location`, `irrelevant_max_slope_set_for_pathway_mode`, `forbidden_arrival_or_departure_time`, `forbidden_shape_dist_traveled` |
+| Write the value the other rows and columns call for | `route_color_contrast`, `wrong_parent_location_type`, `bidirectional_exit_gate`, `stop_time_with_only_arrival_or_departure_time`, `missing_trip_edge`, `stop_time_timepoint_without_times`, `missing_timepoint_value`, `invalid_pickup_drop_off_window`, `start_and_end_range_out_of_order`, `stop_time_with_arrival_before_previous_departure_time` |
+| Write distances that grow along the shape | `equal_shape_distance_diff_coordinates`, `equal_shape_distance_diff_coordinates_distance_below_threshold`, `trip_distance_exceeds_shape_distance`, `trip_distance_exceeds_shape_distance_below_threshold` |
+| Delete a row nothing needs | `empty_row`, `duplicate_key` (an exact copy), `equal_shape_distance_same_coordinates`, `unused_shape`, `service_has_no_active_day_of_the_week` |
+
+The other codes have none, because the feed does not hold the answer (a missing coordinate, a broken URL, next season's
+dates) or more than one would do (two stops too close to each other, a trip that is too fast).
+
+Read the edits before you apply them, names above all: capitals say nothing about how a name is written, so the fix
+follows the feed's other names and leaves a name alone when they do not tell. Then validate the edited feed again. Rules
+that could not read a value before now can, so a fix can bring up a notice that was hidden: once a time is readable, the
+trip can turn out to be too fast.
+
+What the edits do on real feeds, all of them applied and the feed validated again (DuckDB v2.0.0, 2 threads, on the Mac
+described under [Speed](#speed)):
+
+| Feed | Errors | Warnings | Edits | Time to find them |
+|---|---|---|---|---|
+| BART | 0 | 146 → 12 | 2,004 | 0.1 s |
+| New York City Subway | 0 | 538 → 538 | 0 | 0.1 s |
+| New York City Subway (Mobility Database mdb-511) | 0 | 611 → 611 | 0 | 0.4 s |
+| San Diego MTS | 953 → 0 | 18,420 → 680 | 19,194 | 0.3 s |
+| MTA Brooklyn bus | 0 | 60,504 → 88 | 60,416 | 0.5 s |
+| MBTA | 0 | 1,996 → 1,608 | 400 | 0.5 s |
+| Chicago CTA | 102,962 → 0 | 96,311 → 7,893 | 193,049 | 4.6 s |
+| Budapest BKK | 1,883 → 1,725 | 7,585 → 7,171 | 581 | 0.6 s |
+
 ## Speed
 
 With GTFS Tools' 2 threads, validation takes about as long as the official validator's command line, or less. Measured
@@ -270,4 +337,8 @@ Each rule has small feeds whose expected notices are the official validator's ow
 `v9.0.1`), compared notice by notice, field by field, on DuckDB v2.0.0 and v1.4.3. A feed that shows one of the known
 differences above lists the notices that differ, and the test requires exactly those. Decimal fields such as
 distances and speeds must match to 6 significant digits, and coordinates to 9. A whole real feed, the New York City
-Subway, is compared the same way on both versions. See [validation-internals.md](validation-internals.md#testing).
+Subway, is compared the same way on both versions.
+
+The fixes of every such feed are applied to its files and the result is validated again: the notices the edits
+are for must be gone. For the feeds made for the fixes, with an example of every code, no other notice may appear
+either, and nothing may be left to fix. See [validation-internals.md](validation-internals.md#testing).

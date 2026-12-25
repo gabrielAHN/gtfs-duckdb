@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+
+Adds fixes for a validated feed: `gtfs_validation_fixes()` returns the edits that clear the notices the feed's own data can answer. `LOAD` registers 336 functions (312 in 1.1.0).
+
+- `gtfs_validation_fixes()` returns one row per edit after `PRAGMA gtfs_validate`: the notice it is for, the file and row, `update` or `delete`, the column, the value now and the new one. 44 of the 111 codes can have one: values written another way (`2026-01-05`, `#0A5`, `7:05 PM`), ids that differ in case or leading zeros, names in capitals, values GTFS does not allow, times after midnight, equal distances along a shape, and rows nothing needs. A notice gets a fix only when the data leaves one answer. It changes no file: apply the edits and validate again. See [docs/validation.md](docs/validation.md#fixes).
+- `gtfs_validation_fixable_codes()` lists those codes, what their edits do and the order they apply in.
+- `test/test_validation.py` applies the fixes to every fixture and validates the result on DuckDB v2.0.0 and v1.4.3. Eight new fixtures (`fixes-*`) have an example of every code, next to rows that look like it but have no fix.
+
 ## 1.1.0
 
 Adds GTFS validation: `PRAGMA gtfs_validate` checks the files `gtfs_import` reads with the MobilityData GTFS validator's rules (9.0.1). `LOAD` registers 312 functions (96 in 1.0.2).
