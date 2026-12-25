@@ -1,0 +1,199 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 2,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 3,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "from_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 5,
+    "fieldValue": "e1",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "from_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 6,
+    "fieldValue": "a1",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "irrelevant_max_slope_set_for_pathway_mode",
+   "notice": {
+    "csvRowNumber": 4,
+    "maxSlope": 0.05,
+    "pathwayId": "W1",
+    "pathwayMode": 2
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stair_count",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 3,
+    "parentStation": "ST1",
+    "stopId": "ST2",
+    "stopName": "Beta Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_access_specified_for_incorrect_location",
+   "notice": {
+    "csvRowNumber": 10,
+    "locationType": "ENTRANCE",
+    "stopAccess": "ACCESSIBLE_VIA_PATHWAYS",
+    "stopId": "E1",
+    "stopName": "Entrance"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_access_specified_for_stop_with_no_parent_station",
+   "notice": {
+    "csvRowNumber": 9,
+    "locationType": "STOP",
+    "stopAccess": "NOT_ACCESSIBLE_VIA_PATHWAYS",
+    "stopId": "S1",
+    "stopName": "First Stop"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 4,
+    "stopId": "H1",
+    "stopName": "Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unused_station",
+   "notice": {
+    "csvRowNumber": 3,
+    "stopId": "ST2",
+    "stopName": "Beta Station"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 5,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 4,
+    "parentLocationType": 0,
+    "parentStation": "H1",
+    "parentStopName": "Hub",
+    "stopId": "P1",
+    "stopName": "Hub Platform"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 7,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 6,
+    "parentLocationType": 0,
+    "parentStation": "H2",
+    "parentStopName": "Stop As Parent",
+    "stopId": "P2",
+    "stopName": "Other Platform"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

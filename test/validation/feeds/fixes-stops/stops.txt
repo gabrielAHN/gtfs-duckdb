@@ -1,0 +1,11 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,stop_access
+ST1,Alpha Station,40.7500,-73.9800,1,,
+ST2,Beta Station,40.7600,-73.9700,1,ST1,
+H1,Hub,40.7700,-73.9600,0,,
+P1,Hub Platform,40.7701,-73.9601,0,H1,
+H2,Stop As Parent,40.7800,-73.9500,0,,
+P2,Other Platform,40.7801,-73.9501,0,H2,
+A1,Alpha Platform,40.7501,-73.9801,0,ST1,
+S1,First Stop,40.7450,-73.9850,0,,1
+E1,Entrance,40.7502,-73.9802,2,ST1,0
+S2,Second Stop,40.7650,-73.9650,0,,

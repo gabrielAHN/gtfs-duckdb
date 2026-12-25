@@ -1,0 +1,73 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "stop_name",
+    "fieldValue": "n\u00e9pstadion \u00e9tterem",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "stop_name",
+    "fieldValue": "N\u00c9PSTADION P\u00c1LYAUDVAR",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "stop_name",
+    "fieldValue": "KFKI \u00e9tterem",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "stop_name",
+    "fieldValue": "13-as kilom\u00e9terk\u0151",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "stop_name",
+    "fieldValue": "\u00c9D metr\u00f3 j\u00e1rm\u0171telep,porta",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "stop_name",
+    "fieldValue": "KELETI ZUGL\u00d3",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

@@ -1,0 +1,4 @@
+service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date
+SV,1,1,1,1,1,1,1,2026-01-01,2027/12/31
+S2,1,1,1,1,1,1,1,20260101.0,2027-1-5 00:00:00
+S3,1,1,1,1,1,1,1,01/02/2026,20261301

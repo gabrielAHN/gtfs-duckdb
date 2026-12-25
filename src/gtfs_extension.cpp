@@ -470,7 +470,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	for (auto sql : {GTFS_LOAD_SQL, GTFS_INIT_SQL, GTFS_REROUTE_SQL, GTFS_SONIFY_SQL, GTFS_VALIDATE_COMMON_SQL,
 	                 GTFS_VALIDATE_REGISTRY_SQL, GTFS_VALIDATE_CORE_SQL, GTFS_VALIDATE_RULES_STOPS_SQL,
 	                 GTFS_VALIDATE_RULES_STOP_TIMES_SQL, GTFS_VALIDATE_RULES_ROUTES_CALENDAR_SQL,
-	                 GTFS_VALIDATE_RULES_SHAPES_SQL, GTFS_VALIDATE_RULES_GENERATED_SQL}) {
+	                 GTFS_VALIDATE_RULES_SHAPES_SQL, GTFS_VALIDATE_RULES_GENERATED_SQL, GTFS_VALIDATE_FIXES_SQL}) {
 		auto parser = CreateParser<Parser>(0);
 		parser.ParseQuery(sql);
 		for (auto &statement : parser.statements) {

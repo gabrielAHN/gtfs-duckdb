@@ -1,0 +1,287 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 7,
+    "locationType": "STOP",
+    "stopId": "S5"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "stop_name",
+    "fieldValue": "JFK AIRPORT",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_name",
+    "fieldValue": "plaza de la villa",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "stop_name",
+    "fieldValue": "MAIN STREET",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "fieldValue": "DOWNTOWN VIA MAIN STREET",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "route_short_name",
+    "fieldValue": "GREEN LINE TROLLEY",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stop_name",
+    "fieldValue": "ROOSEVELT AVE & 5TH ST",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "stop_name",
+    "fieldValue": "UNM - UTAC",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "stop_name",
+    "fieldValue": "XVIII. utca",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "route_long_name",
+    "fieldValue": "AIRPORT EXPRESS",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "route_desc",
+    "fieldValue": "Q BOULEVARD EAST",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "stop_name",
+    "fieldValue": "O'HARE'S CORNER",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_color_contrast",
+   "notice": {
+    "csvRowNumber": 2,
+    "routeColor": "#FFFFFF",
+    "routeId": "R1",
+    "routeTextColor": "#FFFF00"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_color_contrast",
+   "notice": {
+    "csvRowNumber": 3,
+    "routeColor": "#000000",
+    "routeId": "R2",
+    "routeTextColor": "#000080"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 2,
+    "routeId": "R1",
+    "routeLongName": "1 - Main Street Line",
+    "routeShortName": "1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 3,
+    "routeId": "R2",
+    "routeLongName": "B41 (Flatbush Avenue)",
+    "routeShortName": "B41"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 4,
+    "routeId": "R3",
+    "routeLongName": "Green Line Trolley",
+    "routeShortName": "GREEN LINE TROLLEY"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 6,
+    "routeId": "R5",
+    "routeLongName": "M15",
+    "routeShortName": "M15"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 8,
+    "routeId": "R7",
+    "routeLongName": "Q Boulevard East",
+    "routeShortName": "Q"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_short_name_too_long",
+   "notice": {
+    "csvRowNumber": 4,
+    "routeId": "R3",
+    "routeShortName": "GREEN LINE TROLLEY"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_short_name_too_long",
+   "notice": {
+    "csvRowNumber": 5,
+    "routeId": "R4",
+    "routeShortName": "Airport Express Shuttle"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_route",
+   "notice": {
+    "csvRowNumber": 6,
+    "routeDesc": "M15",
+    "routeId": "R5",
+    "specifiedField": "route_short_name"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_route",
+   "notice": {
+    "csvRowNumber": 8,
+    "routeDesc": "Q BOULEVARD EAST",
+    "routeId": "R7",
+    "specifiedField": "route_long_name"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_stop",
+   "notice": {
+    "csvRowNumber": 3,
+    "stopDesc": "Main Street",
+    "stopId": "S1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_stop_and_route_url",
+   "notice": {
+    "routeCsvRowNumber": 2,
+    "routeId": "R1",
+    "stopCsvRowNumber": 4,
+    "stopId": "S2",
+    "stopUrl": "https://example.org/r1"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

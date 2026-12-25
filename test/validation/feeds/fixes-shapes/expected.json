@@ -1,0 +1,213 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "decreasing_shape_distance",
+   "notice": {
+    "csvRowNumber": 14,
+    "prevCsvRowNumber": 15,
+    "prevShapeDistTraveled": 300.0,
+    "prevShapePtSequence": 4,
+    "shapeDistTraveled": 500.0,
+    "shapeId": "SH3",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 13.51062801484167,
+    "csvRowNumber": 19,
+    "prevCsvRowNumber": 18,
+    "prevShapeDistTraveled": 700.5,
+    "prevShapePtSequence": 3,
+    "shapeDistTraveled": 700.5,
+    "shapeId": "SH4",
+    "shapePtSequence": 4
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 139.49294553646223,
+    "csvRowNumber": 9,
+    "prevCsvRowNumber": 8,
+    "prevShapeDistTraveled": 900.0,
+    "prevShapePtSequence": 7,
+    "shapeDistTraveled": 900.0,
+    "shapeId": "SH1",
+    "shapePtSequence": 8
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 139.4937105847916,
+    "csvRowNumber": 8,
+    "prevCsvRowNumber": 7,
+    "prevShapeDistTraveled": 900.0,
+    "prevShapePtSequence": 6,
+    "shapeDistTraveled": 900.0,
+    "shapeId": "SH1",
+    "shapePtSequence": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 1394.9638795628578,
+    "csvRowNumber": 11,
+    "prevCsvRowNumber": 10,
+    "prevShapeDistTraveled": 0.0,
+    "prevShapePtSequence": 1,
+    "shapeDistTraveled": 0.0,
+    "shapeId": "SH2",
+    "shapePtSequence": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 278.99583639461616,
+    "csvRowNumber": 4,
+    "prevCsvRowNumber": 3,
+    "prevShapeDistTraveled": 100.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 100.0,
+    "shapeId": "SH1",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 418.4903120328856,
+    "csvRowNumber": 14,
+    "prevCsvRowNumber": 13,
+    "prevShapeDistTraveled": 500.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 500.0,
+    "shapeId": "SH3",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates_distance_below_threshold",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 0.5559755052564519,
+    "csvRowNumber": 18,
+    "prevCsvRowNumber": 17,
+    "prevShapeDistTraveled": 700.5,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 700.5,
+    "shapeId": "SH4",
+    "shapePtSequence": 3
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "equal_shape_distance_same_coordinates",
+   "notice": {
+    "csvRowNumber": 22,
+    "prevCsvRowNumber": 21,
+    "prevShapeDistTraveled": 0.0,
+    "prevShapePtSequence": 1,
+    "shapeDistTraveled": 0.0,
+    "shapeId": "SH5",
+    "shapePtSequence": 2
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "equal_shape_distance_same_coordinates",
+   "notice": {
+    "csvRowNumber": 5,
+    "prevCsvRowNumber": 4,
+    "prevShapeDistTraveled": 100.0,
+    "prevShapePtSequence": 3,
+    "shapeDistTraveled": 100.0,
+    "shapeId": "SH1",
+    "shapePtSequence": 4
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_too_far_from_shape",
+   "notice": {
+    "geoDistanceToShape": 1394.9638795624248,
+    "match": [
+     40.75,
+     -73.98
+    ],
+    "shapeId": "SH5",
+    "stopId": "S2",
+    "stopName": "Second Stop",
+    "stopTimeCsvRowNumber": 11,
+    "tripCsvRowNumber": 6,
+    "tripId": "T5"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unused_shape",
+   "notice": {
+    "csvRowNumber": 23,
+    "shapeId": "SH6"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

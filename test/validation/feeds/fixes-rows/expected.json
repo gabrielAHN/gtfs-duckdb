@@ -1,0 +1,232 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "pathway_id",
+    "fieldValue1": "P1",
+    "filename": "pathways.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "route_id",
+    "fieldValue1": "R1",
+    "filename": "routes.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "service_id,date",
+    "fieldValue1": "SV,20260704",
+    "filename": "calendar_dates.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "service_id,date",
+    "fieldValue1": "SV,20260705",
+    "filename": "calendar_dates.txt",
+    "newCsvRowNumber": 5,
+    "oldCsvRowNumber": 4
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "shape_id,shape_pt_sequence",
+    "fieldValue1": "SH1,1",
+    "filename": "shapes.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id",
+    "fieldValue1": "T1",
+    "filename": "trips.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "trip_id,stop_sequence",
+    "fieldValue1": "T1,1",
+    "filename": "stop_times.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 2,
+    "csvRowNumberTripId2FirstStopTime": 2,
+    "tripId1": "T1",
+    "tripId2": "T1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "empty_row",
+   "notice": {
+    "csvRowNumber": 6,
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "expired_calendar",
+   "notice": {
+    "csvRowNumber": 5,
+    "serviceId": "S5"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_required_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "stop_id",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 5,
+    "serviceId": "S5"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 6,
+    "serviceId": "S6"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "start_and_end_range_out_of_order",
+   "notice": {
+    "csvRowNumber": 3,
+    "endFieldName": "end_date",
+    "endValue": "20260701",
+    "entityId": "S3",
+    "filename": "calendar.txt",
+    "startFieldName": "start_date",
+    "startValue": "20270630"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "start_and_end_range_out_of_order",
+   "notice": {
+    "csvRowNumber": 4,
+    "endFieldName": "end_date",
+    "endValue": "20311231",
+    "entityId": "S4",
+    "filename": "calendar.txt",
+    "startFieldName": "start_date",
+    "startValue": "20320101"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "unknown_column",
+   "notice": {
+    "fieldName": "note",
+    "filename": "pathways.txt",
+    "index": 7
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 4,
+    "startCsvRowNumber": 2,
+    "tripId": "T1"
+   },
+   "severity": "INFO"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

@@ -1,0 +1,8 @@
+route_id,service_id,trip_id,trip_headsign
+R1,SV,T1,
+R2,SV,T2,DOWNTOWN VIA MAIN STREET
+R3,SV,T3,To JFK Airport
+R4,SV,T4,
+R5,SV,T5,Paseo de la Reforma
+R6,SV,T6,Harbor View
+R7,SV,T7,

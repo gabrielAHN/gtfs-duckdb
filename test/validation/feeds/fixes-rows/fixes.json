@@ -1,0 +1,16 @@
+[
+ ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 3, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 4, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 5, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 6, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 7, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["start_and_end_range_out_of_order", "calendar.txt", 3, "update", "end_date", "20260701", "20270630", "Swap the start and the end date."],
+ ["start_and_end_range_out_of_order", "calendar.txt", 3, "update", "start_date", "20270630", "20260701", "Swap the start and the end date."],
+ ["service_has_no_active_day_of_the_week", "calendar.txt", 5, "delete", null, null, null, "Delete the row: the service only runs on the days calendar_dates.txt adds."],
+ ["duplicate_key", "calendar_dates.txt", 3, "delete", null, null, null, "Delete the row: it is the same as row 2."],
+ ["duplicate_key", "shapes.txt", 3, "delete", null, null, null, "Delete the row: it is the same as row 2."],
+ ["duplicate_key", "stop_times.txt", 3, "delete", null, null, null, "Delete the row: it is the same as row 2."],
+ ["duplicate_key", "trips.txt", 3, "delete", null, null, null, "Delete the row: it is the same as row 2."],
+ ["empty_row", "stops.txt", 6, "delete", null, null, null, "Delete the empty row."]
+]

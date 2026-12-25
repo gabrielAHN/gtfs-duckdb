@@ -1,0 +1,14 @@
+stop_id,stop_name,stop_desc,stop_lat,stop_lon,location_type,parent_station,stop_url
+ST1,Grand Central Station,,40.7500,-73.9800,1,,
+S1,MAIN STREET,Main Street,40.7501,-73.9801,0,ST1,
+S2,ROOSEVELT AVE & 5TH ST,,40.7600,-73.9700,0,,https://example.org/r1
+S3,UNM - UTAC,,40.7700,-73.9600,0,,
+S4,XVIII. utca,,40.7800,-73.9500,0,,
+S5,,,40.7502,-73.9802,0,ST1,
+S6,O'HARE'S CORNER,,40.7900,-73.9400,0,,
+S7,Deák Ferenc utca,,40.8000,-73.9300,0,,
+S8,JFK AIRPORT,,40.8100,-73.9200,0,,
+S9,plaza de la villa,,40.8200,-73.9100,0,,
+S10,Harbor View,,40.8300,-73.9000,0,,
+S11,Mill Pond,,40.8400,-73.8900,0,,
+S12,Old Orchard,,40.8500,-73.8800,0,,

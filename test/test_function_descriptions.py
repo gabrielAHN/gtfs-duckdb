@@ -40,6 +40,7 @@ RAW_KEY_COLUMNS = {
     "pathways": ["pathway_id", "from_stop_id", "to_stop_id"],
 }
 INTERNAL_COMMENT = "Internal part of PRAGMA gtfs_validate; can change in any release."
+INTERNAL_FIX_COMMENT = "Internal part of gtfs_validation_fixes; can change in any release."
 MAX_COMMENT = 225  # the page shows it in a table column; get_pathways_filtered, with 8 arguments, is the longest
 
 
@@ -129,6 +130,9 @@ class FunctionDescriptionsFileTest(unittest.TestCase):
             if re.match(r"gtfs_(vc|vr)_|gtfs_validate_rules_", function):
                 with self.subTest(function=function):
                     self.assertEqual(comment, INTERNAL_COMMENT)
+            if function.startswith("gtfs_vf_"):
+                with self.subTest(function=function):
+                    self.assertEqual(comment, INTERNAL_FIX_COMMENT)
 
     def test_comments_stay_short(self):
         long = {row[0]: len(row[2]) for row in read_rows()[1:] if len(row[2]) > MAX_COMMENT}

@@ -1,0 +1,8 @@
+route_id,agency_id,route_short_name,route_long_name,route_desc,route_type,route_color,route_text_color,route_url
+R1,A,1,1 - Main Street Line,,3,FFFFFF,FFFF00,https://example.org/r1
+R2,A,B41,B41 (Flatbush Avenue),Flatbush Avenue,3,000000,000080,
+R3,A,GREEN LINE TROLLEY,Green Line Trolley,,0,,,
+R4,A,Airport Express Shuttle,,,3,,,
+R5,A,M15,M15,M15,3,,,
+R6,A,A,AIRPORT EXPRESS,,3,,,
+R7,A,Q,Q Boulevard East,Q BOULEVARD EAST,3,,,

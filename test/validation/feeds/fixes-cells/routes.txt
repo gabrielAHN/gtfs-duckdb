@@ -1,0 +1,5 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,route_color,route_text_color
+R1,A,1,Main Street,3,#1A2B3C,#FFF
+R2,A,2,Second Avenue,3,0,0xFFFFFF
+R3,A,3,Third Avenue,3,F00,red
+R4,A,4,Fourth Avenue,3.0,4080,FFFFFF
