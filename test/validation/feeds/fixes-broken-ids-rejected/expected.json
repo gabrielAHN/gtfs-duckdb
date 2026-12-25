@@ -1,0 +1,47 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "direction_id",
+    "fieldValue": "x",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "location_type",
+    "fieldValue": "x",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 7,
+    "parentStation": "RT",
+    "stopId": "ST",
+    "stopName": "Central Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "00:10:00",
+    "csvRowNumber": 5,
+    "departureTime": "23:50:00",
+    "prevCsvRowNumber": 4,
+    "tripId": "TA"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

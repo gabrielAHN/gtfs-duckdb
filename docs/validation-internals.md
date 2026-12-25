@@ -351,7 +351,9 @@ A fix must:
    Two values that contradict each other are none either: a swap clears the notice, but so does changing one of them.
    A rejected row is not among the typed rows. So when a fix needs something to be absent ("no trip stops at this
    station") or the only one (the name of a stop, how the feed spells a word), it checks `gtfs_validation_parsed()` of
-   the file that would have it, unless the rule of its notice does;
+   the file that would have it, unless the rule of its notice does. Nor does a join find a row whose id is written
+   differently (`t1` for `T1`): a fix that needs all the rows of an id checks `gtfs_vf_rows_known()`, and one that needs
+   the row an id refers to must not take a missing one for none;
 2. clear its notice, alone and together with all the others, and leave no notice more of any ERROR or WARNING code in
    its fixture and on the real feeds you try it on;
 3. in `new_value`, build on the earlier steps' edits of the same cell, because consumers keep only the last one. A

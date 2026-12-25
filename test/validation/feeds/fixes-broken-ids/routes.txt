@@ -1,0 +1,10 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,continuous_pickup
+R1,A,1,Main Street,3,
+RA,A,2,Second Avenue,3,0
+Ra,A,3,Third Avenue,3,
+RB,A,4,Fourth Avenue,3,
+RD,A,5,Depot Shuttle,3,
+RH,A,6,Harbor Loop,3,0
+RP,A,7,Palm Flex,3,0
+RT,A,8,Night Owl,3,
+RZ,A,9,Jetty Line,3,

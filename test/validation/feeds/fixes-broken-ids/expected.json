@@ -1,0 +1,752 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 4,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 6,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 18,
+    "csvRowNumberTripId2FirstStopTime": 25,
+    "tripId1": "TA",
+    "tripId2": "N1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 8,
+    "csvRowNumberTripId2FirstStopTime": 21,
+    "tripId1": "A2",
+    "tripId2": "H1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "duplicate_trips",
+   "notice": {
+    "csvRowNumberTripId1FirstStopTime": 8,
+    "csvRowNumberTripId2FirstStopTime": 23,
+    "tripId1": "A2",
+    "tripId2": "F1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 697.4723778421748,
+    "csvRowNumber": 11,
+    "prevCsvRowNumber": 10,
+    "prevShapeDistTraveled": 700.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 700.0,
+    "shapeId": "SHB",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 697.4723778421748,
+    "csvRowNumber": 15,
+    "prevCsvRowNumber": 14,
+    "prevShapeDistTraveled": 700.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 700.0,
+    "shapeId": "SHC",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 697.4723778421748,
+    "csvRowNumber": 19,
+    "prevCsvRowNumber": 18,
+    "prevShapeDistTraveled": 700.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 700.0,
+    "shapeId": "SHD",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 697.4723778421748,
+    "csvRowNumber": 4,
+    "prevCsvRowNumber": 3,
+    "prevShapeDistTraveled": 700.0,
+    "prevShapePtSequence": 2,
+    "shapeDistTraveled": 700.0,
+    "shapeId": "SHA",
+    "shapePtSequence": 3
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "00:10:00",
+    "csvRowNumber1": 18,
+    "csvRowNumber2": 19,
+    "departureTime1": "23:50:00",
+    "distanceKm": 2.7898512413651635,
+    "routeId": "RH",
+    "speedKph": 167.3910744819098,
+    "stopId1": "S1",
+    "stopId2": "S3",
+    "stopName1": "First Stop",
+    "stopName2": "Third Stop",
+    "stopSequence1": 1,
+    "stopSequence2": 2,
+    "tripCsvRowNumber": 10,
+    "tripId": "TA"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "fast_travel_between_consecutive_stops",
+   "notice": {
+    "arrivalTime2": "00:10:00",
+    "csvRowNumber1": 25,
+    "csvRowNumber2": 26,
+    "departureTime1": "23:50:00",
+    "distanceKm": 2.7898512413651635,
+    "routeId": "RT",
+    "speedKph": 167.3910744819098,
+    "stopId1": "S1",
+    "stopId2": "S3",
+    "stopName1": "First Stop",
+    "stopName2": "Third Stop",
+    "stopSequence1": 1,
+    "stopSequence2": 2,
+    "tripCsvRowNumber": 13,
+    "tripId": "N1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 3,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 8,
+    "tripId": "A2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 3,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 9,
+    "tripId": "A2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 7,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 21,
+    "tripId": "H1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 7,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 22,
+    "tripId": "H1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 8,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 23,
+    "tripId": "F1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "forbidden_continuous_pickup_drop_off",
+   "notice": {
+    "endPickupDropOffWindow": "10:00:00",
+    "routeCsvRowNumber": 8,
+    "startPickupDropOffWindow": "08:00:00",
+    "stopTimeCsvRowNumber": 24,
+    "tripId": "F1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "parent_station",
+    "childFilename": "stops.txt",
+    "csvRowNumber": 20,
+    "fieldValue": "hi",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "parent_station",
+    "childFilename": "stops.txt",
+    "csvRowNumber": 5,
+    "fieldValue": "gone",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "route_id",
+    "childFilename": "trips.txt",
+    "csvRowNumber": 6,
+    "fieldValue": "ra",
+    "parentFieldName": "route_id",
+    "parentFilename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "shape_id",
+    "childFilename": "trips.txt",
+    "csvRowNumber": 3,
+    "fieldValue": "sha",
+    "parentFieldName": "shape_id",
+    "parentFilename": "shapes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "stop_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 30,
+    "fieldValue": "hj",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "stop_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 31,
+    "fieldValue": "st",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "to_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 7,
+    "fieldValue": "hk",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 20,
+    "fieldValue": "ta",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 13,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 14,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_required_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "shape_id",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_required_field",
+   "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "shape_id",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_required_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "shape_id",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 11,
+    "parentStation": "RT",
+    "stopId": "ST",
+    "stopName": "Central Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 15,
+    "parentStation": "RT",
+    "stopId": "SP",
+    "stopName": "Park Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "00:10:00",
+    "csvRowNumber": 19,
+    "departureTime": "23:50:00",
+    "prevCsvRowNumber": 18,
+    "tripId": "TA"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "00:10:00",
+    "csvRowNumber": 26,
+    "departureTime": "23:50:00",
+    "prevCsvRowNumber": 25,
+    "tripId": "N1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_too_far_from_shape",
+   "notice": {
+    "geoDistanceToShape": 8664443.860456046,
+    "match": [
+     40.77,
+     -73.96
+    ],
+    "shapeId": "SHB",
+    "stopId": "hj",
+    "stopName": "",
+    "stopTimeCsvRowNumber": 30,
+    "tripCsvRowNumber": 15,
+    "tripId": "Z2"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_too_far_from_shape",
+   "notice": {
+    "geoDistanceToShape": 8664443.860456046,
+    "match": [
+     40.77,
+     -73.96
+    ],
+    "shapeId": "SHB",
+    "stopId": "st",
+    "stopName": "",
+    "stopTimeCsvRowNumber": 31,
+    "tripCsvRowNumber": 15,
+    "tripId": "Z2"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 12,
+    "stopId": "P2",
+    "stopName": "Central Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 14,
+    "stopId": "P3",
+    "stopName": "Upper Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 16,
+    "stopId": "P4",
+    "stopName": "Park Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 17,
+    "stopId": "HI",
+    "stopName": "Harbor Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 18,
+    "stopId": "P5",
+    "stopName": "Harbor Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 19,
+    "stopId": "Hi",
+    "stopName": "Hill Stop"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 21,
+    "stopId": "HJ",
+    "stopName": "Jetty Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 22,
+    "stopId": "P6",
+    "stopName": "Jetty Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 23,
+    "stopId": "Hj",
+    "stopName": "Jewel Stop"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 24,
+    "stopId": "HK",
+    "stopName": "Kiosk Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 25,
+    "stopId": "P7",
+    "stopName": "Kiosk Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 26,
+    "stopId": "Hk",
+    "stopName": "Knoll Stop"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 27,
+    "stopId": "HP",
+    "stopName": "Palm Hub"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 28,
+    "stopId": "P8",
+    "stopName": "Palm Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 7,
+    "stopId": "P1",
+    "stopName": "Root Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "trip_distance_exceeds_shape_distance_below_threshold",
+   "notice": {
+    "csvRowNumber": 10,
+    "geoDistanceToShape": 0.0,
+    "maxShapeDistanceTraveled": 2800.0,
+    "maxTripDistanceTraveled": 2850.0,
+    "shapeId": "SHC",
+    "tripId": "TA"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "trip_distance_exceeds_shape_distance_below_threshold",
+   "notice": {
+    "csvRowNumber": 13,
+    "geoDistanceToShape": 0.0,
+    "maxShapeDistanceTraveled": 2800.0,
+    "maxTripDistanceTraveled": 2850.0,
+    "shapeId": "SHD",
+    "tripId": "N1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unused_shape",
+   "notice": {
+    "csvRowNumber": 2,
+    "shapeId": "SHA"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 18,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 17,
+    "parentLocationType": 0,
+    "parentStation": "HI",
+    "parentStopName": "Harbor Hub",
+    "stopId": "P5",
+    "stopName": "Harbor Platform"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 22,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 21,
+    "parentLocationType": 0,
+    "parentStation": "HJ",
+    "parentStopName": "Jetty Hub",
+    "stopId": "P6",
+    "stopName": "Jetty Platform"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 25,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 24,
+    "parentLocationType": 0,
+    "parentStation": "HK",
+    "parentStopName": "Kiosk Hub",
+    "stopId": "P7",
+    "stopName": "Kiosk Platform"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 28,
+    "expectedLocationType": 1,
+    "locationType": 0,
+    "parentCsvRowNumber": 27,
+    "parentLocationType": 0,
+    "parentStation": "HP",
+    "parentStopName": "Palm Hub",
+    "stopId": "P8",
+    "stopName": "Palm Platform"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}
