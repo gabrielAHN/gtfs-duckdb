@@ -107,12 +107,13 @@ The other codes have none, because the feed does not hold the answer (a missing 
 dates) or more than one would do (two stops too close to each other, a trip that is too fast).
 
 Names are the exception: capitals hide how a name is spelled, so `mixed_case_recommended_field` writes the likeliest
-spelling, not a certain one. It writes a word the way the feed's other names do, except those that are partly in capitals
-themselves, with a word of five letters or more next to another one (`KINGS HWY/E 35 St`). When they do not have the
-word, the name stays as it is if the word can be an acronym or a small word (up to four letters and not a common street
-word, such as `US` or `DE`) or can be written in two ways (`MACDONALD`). Any other word of five letters or more is
-written as a word, also a name with a capital inside or a long acronym: `LASALLE` becomes `Lasalle`, and `SEPTA` becomes
-`Septa` unless another name has it, as `SEPTA Regional Rail` does. Read these edits before you apply them.
+spelling, not a certain one. It writes a word the way the feed's other names do. A name with a word of five letters or
+more in capitals counts for this only when its other words are ordinary ones: `SEPTA Regional Rail` keeps `SEPTA` in
+capitals in the other names, and `FRANKLIN Av/Elm St` keeps `FRANKLIN`, but `KINGS HWY/E 35 St` says nothing. When no
+name has the word, the name stays as it is if the word can be an acronym or a small word (up to four letters and not a
+common street word, such as `US` or `DE`) or can be written in two ways (`MACDONALD`). Any other word of five letters or
+more is written as a word, also a name with a capital inside or a long acronym: `LASALLE` becomes `Lasalle`, and `SEPTA`
+becomes `Septa`. Read these edits before you apply them.
 
 A trip without a headsign gets the one its stops show (`stop_headsign`), else the one of the route's other trips with the
 same stops in the same direction, else the name of its last stop. It gets none when that name does not say where the trip
