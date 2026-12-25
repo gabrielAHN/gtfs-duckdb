@@ -738,6 +738,15 @@
    "severity": "WARNING"
   },
   {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 33,
+    "startCsvRowNumber": 32,
+    "tripId": "E1"
+   },
+   "severity": "INFO"
+  },
+  {
    "code": "unused_shape",
    "notice": {
     "csvRowNumber": 2,
