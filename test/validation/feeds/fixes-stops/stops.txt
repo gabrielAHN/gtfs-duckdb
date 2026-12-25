@@ -10,3 +10,4 @@ S1,First Stop,40.7450,-73.9850,0,,1
 E1,Entrance,40.7502,-73.9802,2,ST1,0
 S2,Second Stop,40.7650,-73.9650,0,,
 P3,Beta Platform,40.7601,-73.9701,0,ST2,
+A2,Alpha Annex,40.7503,-73.9803,0,ST1,1

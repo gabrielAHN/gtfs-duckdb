@@ -185,6 +185,33 @@ class FixTest(unittest.TestCase):
                     more = self.more_after(feed, before, rows, Path(tmp) / "all", None)
                     self.assertEqual(set(more) & {r["code"] for r in rows}, set())
 
+    def test_fixes_wait_for_rows_that_cannot_be_read(self):
+        # A row with a cell too many is skipped, and what it says could change these fixes.
+        waiting = {
+            ("fixes-names", "stops.txt"): {
+                "mixed_case_recommended_field",
+                "missing_recommended_field",
+                "missing_stop_name",
+            },
+            ("fixes-names", "routes.txt"): {"mixed_case_recommended_field"},
+            ("fixes-names", "trips.txt"): {"mixed_case_recommended_field", "missing_recommended_field"},
+            ("fixes-names", "stop_times.txt"): {"missing_recommended_field"},
+            ("fixes-stops", "stops.txt"): {"bidirectional_exit_gate"},
+            ("fixes-stops", "pathways.txt"): {"bidirectional_exit_gate"},
+            ("fixes-shapes", "trips.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-shapes", "stop_times.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-shapes", "stops.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-rows", "calendar_dates.txt"): {"service_has_no_active_day_of_the_week"},
+        }
+        for (name, filename), codes in waiting.items():
+            with self.subTest(fixture=name, filename=filename), tempfile.TemporaryDirectory() as tmp:
+                feed = harness.materialize(name, Path(tmp) / "feed")
+                with open(feed / filename, "a") as f:
+                    f.write("x" + "," * 30 + "\n")
+                notices, rows = harness.fixes(feed)
+                self.assertLessEqual(codes, {n["code"] for n in notices})
+                self.assertEqual(codes & {r["code"] for r in rows}, set())
+
     def test_edits_keep_every_other_byte(self):
         # The harness's own apply step: a fix must be all that a fixed feed differs by.
         text = '\ufeff# note\r\nstop_id, stop_name ,"stop_desc"\r\nA, "x ""y""\r\nz" ,1\r\n\r\nB,b,"2"\r\nC,c,3'

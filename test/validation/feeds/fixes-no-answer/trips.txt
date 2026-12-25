@@ -8,3 +8,5 @@ R5,SV,T6,Second Stop,SH2
 R1,SV,T7,,
 R5,SV,T8,Harbor,
 R5,SV,T9,,
+R6,SV,T10,West,
+R6,SV,T11,Third Stop,

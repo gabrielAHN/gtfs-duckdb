@@ -44,6 +44,18 @@
    "severity": "ERROR"
   },
   {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "to_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 7,
+    "fieldValue": "a2",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "irrelevant_max_slope_set_for_pathway_mode",
    "notice": {
     "csvRowNumber": 4,
@@ -108,11 +120,33 @@
    "severity": "WARNING"
   },
   {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
    "code": "missing_recommended_file",
    "notice": {
     "filename": "shapes.txt"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "pathway_unreachable_location",
+   "notice": {
+    "csvRowNumber": 13,
+    "hasEntrance": false,
+    "hasExit": false,
+    "locationType": 0,
+    "parentStation": "ST1",
+    "stopId": "A2",
+    "stopName": "Alpha Annex"
+   },
+   "severity": "ERROR"
   },
   {
    "code": "station_with_parent_station",
@@ -145,6 +179,15 @@
     "stopName": "First Stop"
    },
    "severity": "ERROR"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 13,
+    "stopId": "A2",
+    "stopName": "Alpha Annex"
+   },
+   "severity": "WARNING"
   },
   {
    "code": "stop_without_stop_time",

@@ -47,6 +47,16 @@
   {
    "code": "invalid_integer",
    "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "exception_type",
+    "fieldValue": "x",
+    "filename": "calendar_dates.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
     "csvRowNumber": 4,
     "fieldName": "stop_sequence",
     "fieldValue": "x",
@@ -126,6 +136,14 @@
     "fieldName": "stop_name",
     "fieldValue": "DEKALB AV",
     "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 3,
+    "serviceId": "SVN"
    },
    "severity": "WARNING"
   },

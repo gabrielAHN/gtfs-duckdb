@@ -69,12 +69,84 @@
   {
    "code": "foreign_key_violation",
    "notice": {
+    "childFieldName": "parent_station",
+    "childFilename": "stops.txt",
+    "csvRowNumber": 27,
+    "fieldValue": "st5",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
     "childFieldName": "shape_id",
     "childFilename": "trips.txt",
     "csvRowNumber": 6,
     "fieldValue": "SH_1",
     "parentFieldName": "shape_id",
     "parentFilename": "shapes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "stop_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 24,
+    "fieldValue": "e5",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "to_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 7,
+    "fieldValue": "st5",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "to_stop_id",
+    "childFilename": "pathways.txt",
+    "csvRowNumber": 8,
+    "fieldValue": "p6",
+    "parentFieldName": "stop_id",
+    "parentFilename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 27,
+    "fieldValue": "t11",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 28,
+    "fieldValue": "t11",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
    },
    "severity": "ERROR"
   },
@@ -137,8 +209,35 @@
    "code": "missing_recommended_field",
    "notice": {
     "csvRowNumber": 6,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
     "fieldName": "trip_headsign",
     "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "length",
+    "filename": "pathways.txt"
    },
    "severity": "WARNING"
   },
@@ -209,6 +308,19 @@
    "severity": "ERROR"
   },
   {
+   "code": "pathway_unreachable_location",
+   "notice": {
+    "csvRowNumber": 26,
+    "hasEntrance": false,
+    "hasExit": false,
+    "locationType": 4,
+    "parentStation": "P6",
+    "stopId": "B6",
+    "stopName": "West Boarding Area"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "route_long_name_contains_short_name",
    "notice": {
     "csvRowNumber": 3,
@@ -258,6 +370,16 @@
     "parentStation": "ST1",
     "stopId": "ST3",
     "stopName": "Childless Station"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 27,
+    "parentStation": "st5",
+    "stopId": "ST6",
+    "stopName": "West Annex"
    },
    "severity": "ERROR"
   },
@@ -320,6 +442,24 @@
   {
    "code": "stop_without_stop_time",
    "notice": {
+    "csvRowNumber": 24,
+    "stopId": "P5",
+    "stopName": "West Platform"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 25,
+    "stopId": "P6",
+    "stopName": "West Track"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
     "csvRowNumber": 7,
     "stopId": "P1",
     "stopName": "Central Platform"
@@ -349,6 +489,15 @@
     "csvRowNumber": 10,
     "stopId": "ST3",
     "stopName": "Childless Station"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unused_station",
+   "notice": {
+    "csvRowNumber": 27,
+    "stopId": "ST6",
+    "stopName": "West Annex"
    },
    "severity": "WARNING"
   },

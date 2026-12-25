@@ -13,6 +13,17 @@
   {
    "code": "duplicate_key",
    "notice": {
+    "fieldName1": "service_id",
+    "fieldValue1": "SV",
+    "filename": "calendar.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
     "fieldName1": "stop_id",
     "fieldValue1": "E1",
     "filename": "stops.txt",
@@ -53,6 +64,22 @@
     "parentStation": "RT",
     "stopId": "E1",
     "stopName": "Root Passage"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 3,
+    "serviceId": "SV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 4,
+    "serviceId": "SVN"
    },
    "severity": "WARNING"
   },

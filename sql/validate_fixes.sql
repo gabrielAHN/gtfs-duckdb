@@ -151,8 +151,9 @@ CREATE OR REPLACE MACRO gtfs_vf_loose_id(id) AS (
 );
 
 -- The ids of a kind ('trip_id') that two rows share (duplicate_key): of a trip with two rows or with two stop times of
--- one stop_sequence, a shape with two such points, a service with two rows or two of one date, a stop or route with two
--- rows. How a word is spelled does not depend on which row is right, so gtfs_vf_recased() reads both.
+-- one stop_sequence, a shape with two such points, a service with two rows or two of one date, a stop, route or pathway
+-- with two rows. gtfs_vf_recased() reads the names of both rows all the same: its spelling is the likeliest, not a
+-- certain one.
 CREATE OR REPLACE MACRO gtfs_vf_shared_ids(kind) AS TABLE
 SELECT CASE WHEN contains(n.notice->>'$.fieldName1', ',') THEN regexp_replace(n.notice->>'$.fieldValue1', ',[^,]*$', '')
             ELSE n.notice->>'$.fieldValue1' END AS id
@@ -170,9 +171,11 @@ CREATE OR REPLACE MACRO gtfs_vf_rows_known(id, parent, child) AS (
   AND id NOT IN (SELECT s.id FROM gtfs_vf_shared_ids(replace(parent, 's.txt', '_id')) s)
 );
 
--- foreign_key_violation: the only id of the other file that is the same one written differently. A parent station must
--- also be a location the stop can have as its parent, no farther away than the validator allows, and a pathway must
--- still lead from one stop to another.
+-- foreign_key_violation: the only id of the other file that is the same one written differently, when the row can refer
+-- to it. A parent must be a location the stop can have as its parent, no farther away than the validator allows; a
+-- station has none. A trip stops at stops only. A pathway leads from one location to another, but not to a station, a
+-- stop that is a parent or one with its own access (PathwayEndpointTypeValidator, PathwayStopAccessValidator). Stop
+-- times that share a stop_sequence with the trip's own are another trip's.
 CREATE OR REPLACE MACRO gtfs_vf_references() AS TABLE
 WITH n AS (
   SELECT n.code, n.notice, n.filename, n.csv_row_number, n.notice->>'$.childFieldName' AS field,
@@ -195,11 +198,24 @@ hit AS (
 ),
 parents AS (
   SELECT c.csv_row_number, p.stop_id AS id
-  FROM n JOIN gtfs_v_stops c ON c.csv_row_number = n.csv_row_number
+  FROM n JOIN gtfs_v_stops c ON c.csv_row_number = n.csv_row_number AND coalesce(c.location_type, 0) <> 1
   JOIN gtfs_v_stops p ON gtfs_vf_loose_id(p.stop_id) = gtfs_vf_loose_id(n.v) AND p.stop_id <> c.stop_id
     AND coalesce(p.location_type, 0) = CASE WHEN c.location_type = 4 THEN 0 ELSE 1 END
     AND coalesce(gtfs_validation_distance_m(c.stop_lat, c.stop_lon, p.stop_lat, p.stop_lon), 0) <= 1000
   WHERE n.field = 'parent_station' AND p.stop_id NOT IN (SELECT s.id FROM gtfs_vf_shared_ids('stop_id') s)
+),
+unfit AS (
+  SELECT 'stop_times.txt' AS filename, stop_id AS id FROM gtfs_v_stops WHERE location_type <> 0
+  UNION ALL
+  SELECT 'pathways.txt', stop_id FROM gtfs_v_stops
+  WHERE location_type = 1 OR stop_access = 1
+    OR (coalesce(location_type, 0) = 0 AND gtfs_vf_loose_id(stop_id) IN (
+          SELECT gtfs_vf_loose_id(c.parent_station) FROM gtfs_v_stops c WHERE c.parent_station IS NOT NULL))
+),
+mixed AS (
+  SELECT gtfs_vf_loose_id(t.trip_id) AS loose FROM gtfs_v_stop_times t
+  WHERE t.trip_id IN (SELECT v FROM wanted WHERE parent = 'trips' UNION ALL SELECT id FROM hit WHERE parent = 'trips')
+  GROUP BY gtfs_vf_loose_id(t.trip_id), t.stop_sequence HAVING count(*) > 1
 )
 SELECT n.code, n.notice, n.filename, n.csv_row_number, 'update' AS action, n.field, n.v AS old_value, h.id AS new_value,
   'Write the id as ' || (n.notice->>'$.parentFilename') || ' does.' AS description
@@ -208,7 +224,9 @@ WHERE (n.field <> 'parent_station'
        OR EXISTS (SELECT 1 FROM parents p WHERE p.csv_row_number = n.csv_row_number AND p.id = h.id))
   AND (n.filename <> 'pathways.txt'
        OR NOT EXISTS (SELECT 1 FROM gtfs_v_pathways p WHERE p.csv_row_number = n.csv_row_number
-                        AND gtfs_vf_loose_id(p.from_stop_id) = gtfs_vf_loose_id(p.to_stop_id)));
+                        AND gtfs_vf_loose_id(p.from_stop_id) = gtfs_vf_loose_id(p.to_stop_id)))
+  AND NOT EXISTS (SELECT 1 FROM unfit u WHERE u.filename = n.filename AND u.id = h.id)
+  AND (n.field <> 'trip_id' OR gtfs_vf_loose_id(n.v) NOT IN (SELECT loose FROM mixed));
 
 -- ---------------------------------------------------------------- names
 
@@ -765,16 +783,19 @@ WHERE d.in_order AND d.day > 0;
 
 -- A service that ends before it starts has no fix: its dates can be swapped or have the wrong year (December to March).
 CREATE OR REPLACE MACRO gtfs_vf_calendar() AS TABLE
--- A service without a weekday runs on the days calendar_dates.txt adds, with or without its calendar row.
+-- A service without a weekday runs on the days calendar_dates.txt adds, with or without its calendar row. A service with
+-- a weekday stays in the file, which would be empty otherwise.
 SELECT n.code, n.notice, 'calendar.txt' AS filename, c.csv_row_number, 'delete' AS action, NULL::VARCHAR AS field,
   NULL::VARCHAR AS old_value, NULL::VARCHAR AS new_value,
   'Delete the row: the service only runs on the days calendar_dates.txt adds.' AS description
 FROM gtfs_validation_notices n JOIN gtfs_v_calendar c ON c.csv_row_number = n.csv_row_number
 WHERE n.code = 'service_has_no_active_day_of_the_week'
+  AND gtfs_validation_parsed(['calendar_dates.txt'])
   AND c.service_id NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('service_id') d)
   AND EXISTS (SELECT 1 FROM gtfs_v_calendar_dates d WHERE d.service_id = c.service_id AND d.exception_type = 1)
   AND EXISTS (SELECT 1 FROM gtfs_v_calendar o
-              WHERE 1 IN (o.monday, o.tuesday, o.wednesday, o.thursday, o.friday, o.saturday, o.sunday));
+              WHERE 1 IN (o.monday, o.tuesday, o.wednesday, o.thursday, o.friday, o.saturday, o.sunday)
+                AND o.service_id NOT IN (SELECT d.id FROM gtfs_vf_shared_ids('service_id') d));
 
 -- ---------------------------------------------------------------- rows to delete
 
