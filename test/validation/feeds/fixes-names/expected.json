@@ -151,6 +151,16 @@
   {
    "code": "mixed_case_recommended_field",
    "notice": {
+    "csvRowNumber": 21,
+    "fieldName": "stop_name",
+    "fieldValue": "DEKALB PLAZA",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
     "csvRowNumber": 3,
     "fieldName": "stop_name",
     "fieldValue": "MAIN STREET",
@@ -399,6 +409,33 @@
     "csvRowNumber": 18,
     "stopId": "S16",
     "stopName": "SEPTA STATION"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 19,
+    "stopId": "S17",
+    "stopName": "Dekalb Av"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 20,
+    "stopId": "S18",
+    "stopName": "deKALB Market"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 21,
+    "stopId": "S19",
+    "stopName": "DEKALB PLAZA"
    },
    "severity": "WARNING"
   }

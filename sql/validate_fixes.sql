@@ -321,8 +321,11 @@ style AS (
     coalesce(4 * sum(uses) FILTER (WHERE word = lower(word)) > sum(uses), false) AS sentences
   FROM words WHERE NOT starts AND length(word) > 3
 ),
+-- The most used spelling; of two, the one with fewer capitals.
 spelling AS (
-  SELECT lower(word) AS k, starts, arg_max(word, {'uses': uses, 'word': word}) AS word FROM words GROUP BY k, starts
+  SELECT lower(word) AS k, starts,
+    arg_max(word, {'uses': uses, 'small': length(regexp_replace(word, '\p{Lu}', '', 'g')), 'word': word}) AS word
+  FROM words GROUP BY k, starts
 ),
 -- The text cut into words and what is between them, in turns.
 parts AS (
