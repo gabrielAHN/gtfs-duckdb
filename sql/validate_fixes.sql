@@ -175,7 +175,9 @@ CREATE OR REPLACE MACRO gtfs_vf_rows_known(id, parent, child) AS (
 -- to it. A parent must be a location the stop can have as its parent, no farther away than the validator allows; a
 -- station has none. A trip stops at stops only. A pathway leads from one location to another, but not to a station, a
 -- stop that is a parent or one with its own access (PathwayEndpointTypeValidator, PathwayStopAccessValidator). Stop
--- times that share a stop_sequence with the trip's own are another trip's.
+-- times that share a stop_sequence with the trip's own are another trip's, as are those between which and the trip's own
+-- the times go back or the distances do not go up. An error that the right id only brings to light (a trip past the end
+-- of its shape) does not hold it back.
 CREATE OR REPLACE MACRO gtfs_vf_references() AS TABLE
 WITH n AS (
   SELECT n.code, n.notice, n.filename, n.csv_row_number, n.notice->>'$.childFieldName' AS field,
@@ -212,10 +214,27 @@ unfit AS (
     OR (coalesce(location_type, 0) = 0 AND gtfs_vf_loose_id(stop_id) IN (
           SELECT gtfs_vf_loose_id(c.parent_station) FROM gtfs_v_stops c WHERE c.parent_station IS NOT NULL))
 ),
-mixed AS (
-  SELECT gtfs_vf_loose_id(t.trip_id) AS loose FROM gtfs_v_stop_times t
+calls AS (
+  SELECT gtfs_vf_loose_id(t.trip_id) AS loose, t.trip_id, t.stop_sequence, t.csv_row_number,
+    coalesce(t.arrival_time, t.departure_time) AS a, coalesce(t.departure_time, t.arrival_time) AS d,
+    t.shape_dist_traveled AS dist
+  FROM gtfs_v_stop_times t
   WHERE t.trip_id IN (SELECT v FROM wanted WHERE parent = 'trips' UNION ALL SELECT id FROM hit WHERE parent = 'trips')
-  GROUP BY gtfs_vf_loose_id(t.trip_id), t.stop_sequence HAVING count(*) > 1
+),
+-- Each stop time of a trip written in several ways, with the last time and distance before it.
+steps AS (
+  SELECT c.loose, c.trip_id, c.a, c.dist,
+    last_value(CASE WHEN c.d IS NOT NULL THEN {'id': c.trip_id, 'v': c.d} END IGNORE NULLS) OVER w AS left_at,
+    last_value(CASE WHEN c.dist IS NOT NULL THEN {'id': c.trip_id, 'v': c.dist} END IGNORE NULLS) OVER w AS come_to
+  FROM calls c WHERE c.loose IN (SELECT loose FROM calls GROUP BY loose HAVING min(trip_id) <> max(trip_id))
+  WINDOW w AS (PARTITION BY c.loose ORDER BY coalesce(c.stop_sequence, 0), c.csv_row_number
+               ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)
+),
+mixed AS (
+  SELECT loose FROM calls GROUP BY loose, stop_sequence HAVING count(*) > 1
+  UNION
+  SELECT loose FROM steps
+  WHERE (left_at.id <> trip_id AND a < left_at.v) OR (come_to.id <> trip_id AND dist <= come_to.v)
 )
 SELECT n.code, n.notice, n.filename, n.csv_row_number, 'update' AS action, n.field, n.v AS old_value, h.id AS new_value,
   'Write the id as ' || (n.notice->>'$.parentFilename') || ' does.' AS description
@@ -225,7 +244,7 @@ WHERE (n.field <> 'parent_station'
   AND (n.filename <> 'pathways.txt'
        OR NOT EXISTS (SELECT 1 FROM gtfs_v_pathways p WHERE p.csv_row_number = n.csv_row_number
                         AND gtfs_vf_loose_id(p.from_stop_id) = gtfs_vf_loose_id(p.to_stop_id)))
-  AND NOT EXISTS (SELECT 1 FROM unfit u WHERE u.filename = n.filename AND u.id = h.id)
+  AND (n.parent <> 'stops' OR NOT EXISTS (SELECT 1 FROM unfit u WHERE u.filename = n.filename AND u.id = h.id))
   AND (n.field <> 'trip_id' OR gtfs_vf_loose_id(n.v) NOT IN (SELECT loose FROM mixed));
 
 -- ---------------------------------------------------------------- names

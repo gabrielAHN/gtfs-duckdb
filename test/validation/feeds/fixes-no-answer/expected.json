@@ -151,6 +151,54 @@
    "severity": "ERROR"
   },
   {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 30,
+    "fieldValue": "t12",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 33,
+    "fieldValue": "t13",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 36,
+    "fieldValue": "t14",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 40,
+    "fieldValue": "t15",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "location_with_unexpected_stop_time",
    "notice": {
     "csvRowNumber": 8,
@@ -474,6 +522,42 @@
     "stopName": "Served Platform"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 31,
+    "startCsvRowNumber": 29,
+    "tripId": "T12"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 34,
+    "startCsvRowNumber": 32,
+    "tripId": "T13"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 38,
+    "startCsvRowNumber": 35,
+    "tripId": "T14"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 42,
+    "startCsvRowNumber": 39,
+    "tripId": "T15"
+   },
+   "severity": "INFO"
   },
   {
    "code": "unused_shape",

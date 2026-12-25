@@ -90,9 +90,11 @@ Each row is one edit:
 
 A notice has a fix only when the data leaves one answer and the rule accepts it. `route-5` in `trips.txt` becomes
 `Route-5` when that is the only route it can be; a stop time at `central` stays when `Central` is a station, because
-trips stop at its platforms; `01/02/2026` stays, because it can be a day in January or February. A service that ends
-before it starts stays too: its dates can be swapped, or one of them can have the wrong year. So does an arrival a few
-minutes after its own departure: the two can be swapped, or either can be wrong.
+trips stop at its platforms; one of trip `t1` stays when it does not fit among those of `T1` (it has the `stop_sequence`
+of one of them, or between the two trips' the times go back or the distances do not go up); `01/02/2026` stays, because
+it can be a day in January or February. A service that ends before it starts stays too: its dates can be swapped, or one
+of them can have the wrong year. So does an arrival a few minutes after its own departure: the two can be swapped, or
+either can be wrong.
 `gtfs_validation_fixable_codes()` lists the 44 of the 111 codes that can have one, and what it does:
 
 | Edit | Codes |

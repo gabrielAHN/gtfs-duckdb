@@ -20,6 +20,20 @@
    "severity": "ERROR"
   },
   {
+   "code": "decreasing_or_equal_stop_time_distance",
+   "notice": {
+    "csvRowNumber": 36,
+    "prevCsvRowNumber": 35,
+    "prevShapeDistTraveled": 1400.0,
+    "prevStopSequence": 1,
+    "shapeDistTraveled": 700.0,
+    "stopId": "S2",
+    "stopSequence": 2,
+    "tripId": "BK"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "duplicate_trips",
    "notice": {
     "csvRowNumberTripId1FirstStopTime": 18,
@@ -310,6 +324,30 @@
    "severity": "ERROR"
   },
   {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 33,
+    "fieldValue": "e1",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "foreign_key_violation",
+   "notice": {
+    "childFieldName": "trip_id",
+    "childFilename": "stop_times.txt",
+    "csvRowNumber": 37,
+    "fieldValue": "bk",
+    "parentFieldName": "trip_id",
+    "parentFilename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
    "code": "missing_recommended_field",
    "notice": {
     "csvRowNumber": 10,
@@ -483,6 +521,17 @@
     "departureTime": "23:50:00",
     "prevCsvRowNumber": 25,
     "tripId": "N1"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "stop_time_with_arrival_before_previous_departure_time",
+   "notice": {
+    "arrivalTime": "15:00:00",
+    "csvRowNumber": 36,
+    "departureTime": "15:10:00",
+    "prevCsvRowNumber": 35,
+    "tripId": "BK"
    },
    "severity": "ERROR"
   },
@@ -678,6 +727,15 @@
     "tripId": "N1"
    },
    "severity": "WARNING"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 34,
+    "startCsvRowNumber": 32,
+    "tripId": "E1"
+   },
+   "severity": "INFO"
   },
   {
    "code": "unused_shape",
