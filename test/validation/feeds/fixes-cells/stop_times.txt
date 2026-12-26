@@ -1,0 +1,9 @@
+trip_id,arrival_time,departure_time,stop_id,stop_sequence,shape_dist_traveled
+T1,8:00,08:00 AM,S1,1,0
+T1,8:10:5,0 days 08:10:30,S2,2.0,1
+T3,11:59:00 PM,23:59:30.000,S1,1,0
+T3,1 days 00:05:00,24:05,S2,2,1
+T2,08:61:00,8h05,S1,1,"1,5"
+T2,08:20:00,08:20:00,S2,2,2
+T5,23:50:00,23:50:00,S1,1,0
+T5,12:10 AM,12:10 AM,S2,2,1

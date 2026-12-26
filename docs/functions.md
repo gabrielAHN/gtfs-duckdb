@@ -40,7 +40,24 @@ Lists every rule `gtfs_validate` checks: `code`, `severity`, `notice_fields` and
 SELECT code, severity, summary FROM gtfs_validation_rules() ORDER BY code;
 ```
 
-The other `gtfs_validation_*` macros and the `gtfs_validate_rules_*`, `gtfs_vc_*` and `gtfs_vr_*` macros are internal parts of `gtfs_validate`. They can change in any release.
+### gtfs_validation_fixes()
+
+Returns the edits that clear notices of the last `PRAGMA gtfs_validate`, worked out from the feed's own data. One row is one edit: `step` (the order to apply them in), `code`, `severity`, `filename`, `csv_row_number`, `action` (`update` or `delete`), `field`, `old_value`, `new_value`, `description` and `notice`, the notice the edit is for. It changes nothing: write the edits to the files and validate them again. See [validation.md](validation.md#fixes).
+
+```sql
+PRAGMA gtfs_validate('feed');
+SELECT * FROM gtfs_validation_fixes() ORDER BY step, filename, csv_row_number;
+```
+
+### gtfs_validation_fixable_codes()
+
+Lists the codes `gtfs_validation_fixes()` can have an edit for: `code`, `severity`, `fix` (what it does) and `step`.
+
+```sql
+SELECT code, fix FROM gtfs_validation_fixable_codes();
+```
+
+The other `gtfs_validation_*` macros and the `gtfs_validate_rules_*`, `gtfs_vc_*`, `gtfs_vf_*` and `gtfs_vr_*` macros are internal parts of `gtfs_validate` and `gtfs_validation_fixes`. They can change in any release.
 
 ## Scalar Macros
 

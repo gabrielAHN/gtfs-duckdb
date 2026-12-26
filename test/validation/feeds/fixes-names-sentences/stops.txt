@@ -1,0 +1,10 @@
+stop_id,stop_name,stop_lat,stop_lon
+S1,Keleti pályaudvar,40.7500,-73.9800
+S2,Blaha Lujza tér,40.7600,-73.9700
+S3,Népstadion autóbusz-pályaudvar,40.7700,-73.9600
+S4,NÉPSTADION PÁLYAUDVAR,40.7800,-73.9500
+S5,KFKI étterem,40.7900,-73.9400
+S6,13-as kilométerkő,40.8000,-73.9300
+S7,"ÉD metró járműtelep,porta",40.8100,-73.9200
+S8,KELETI ZUGLÓ,40.8200,-73.9100
+S9,népstadion étterem,40.8300,-73.9000

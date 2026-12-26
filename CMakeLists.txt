@@ -40,6 +40,7 @@ foreach(
   validate_rules_routes_calendar
   validate_rules_shapes
   validate_rules_generated
+  validate_fixes
   validate_schema
   validate_begin
   validate_load

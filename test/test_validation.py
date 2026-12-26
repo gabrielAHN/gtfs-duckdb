@@ -3,7 +3,9 @@
 Every fixture in test/validation/feeds/<name>/ (base files + overlay, see harness.materialize) carries expected.json:
 the in-scope notices the official validator jar (harness.ORACLE) reported for it, and for a few fixtures the
 known_differences this port is known to report differently (harness.known_differences): those must occur exactly.
-Each fixture runs on every DuckDB CLI in harness.duckdb_bins() (DuckDB 2.0.0 and 1.4.3 by default).
+Each fixture runs on every DuckDB CLI in harness.duckdb_bins() (DuckDB 2.0.0 and 1.4.3 by default). The fixes-*
+fixtures also carry fixes.json: the edits gtfs_validation_fixes() proposes for them (written by harness.py fixes, to be
+read before it is committed).
 
 GTFS_VALIDATION_SCOPE=<group>[,<group>] (groups: core, generated, stops, stoptimes, routescal, shapes) limits the comparison to
 codes owned by those groups: a code owned only by in-scope groups must match exactly; a code shared with an
@@ -135,6 +137,103 @@ class FixtureParityTest(unittest.TestCase):
                         self.fail(f"{name}:\n{harness.describe(missing, extra)}")
         if failures:
             Path(os.environ.get("GTFS_VALIDATION_REPORT", os.devnull)).write_text("\n\n".join(failures))
+
+
+class FixTest(unittest.TestCase):
+    maxDiff = None
+
+    def test_every_code_with_a_fix_has_an_example(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feed = harness.materialize("base", Path(tmp) / "feed")
+            rows = harness.run(feed, queries={"codes": "SELECT * FROM gtfs_validation_fixable_codes()"})["codes"]
+        self.assertEqual([r["step"] for r in rows], list(range(1, len(rows) + 1)))
+        self.assertEqual({r["severity"] for r in rows}, {"ERROR", "WARNING"})
+        examples = {row[0] for name in harness.fixture_names("fixes-*") for row in harness.expected_edits(name)}
+        self.assertEqual({r["code"] for r in rows}, examples)
+
+    def more_after(self, feed, before, rows, out, bin_):
+        """Makes the edits `rows` of `feed` in `out`, validates it and returns {code: notices} of the codes with more
+        notices than `before` had without those the edits are for."""
+        after = Counter(n["code"] for n in harness.notices(harness.apply_fixes(feed, rows, out), bin=bin_))
+        left = Counter(n["code"] for n in before)
+        left -= Counter(code for code, _ in {(r["code"], json.dumps(r["notice"], sort_keys=True)) for r in rows})
+        return {code: n for code, n in after.items() if n > left[code]}
+
+    def test_edits_fix_their_notices(self):
+        # The fixes-* fixtures: the edits recorded in fixes.json. Made together, or (on one DuckDB) those of each code
+        # alone, they leave none of the notices they are for, no other notice more and nothing to fix.
+        for bin_ in harness.duckdb_bins():
+            for name in harness.fixture_names("fixes-*"):
+                with self.subTest(fixture=name, duckdb=bin_), tempfile.TemporaryDirectory() as tmp:
+                    feed, fixed = harness.materialize(name, Path(tmp) / "feed"), Path(tmp) / "all"
+                    before, rows = harness.fixes(feed, bin=bin_)
+                    self.assertEqual(harness.edits(rows), harness.expected_edits(name))
+                    self.assertEqual(self.more_after(feed, before, rows, fixed, bin_), {})
+                    self.assertEqual(harness.edits(harness.fixes(fixed, bin=bin_)[1]), [])
+                    for code in sorted({r["code"] for r in rows}) if bin_ == harness.duckdb_bins()[0] else []:
+                        some = [r for r in rows if r["code"] == code]
+                        self.assertEqual(self.more_after(feed, before, some, Path(tmp) / code, bin_), {}, code)
+
+    def test_fixed_notices_do_not_come_back(self):
+        # Every other fixture. An edit can make a value readable that other rules then find wrong (a time that is there
+        # now is too fast): only the codes it is for must not have more notices than were left.
+        for name in sorted(set(harness.fixture_names()) - set(harness.fixture_names("fixes-*"))):
+            with self.subTest(fixture=name), tempfile.TemporaryDirectory() as tmp:
+                feed = harness.materialize(name, Path(tmp) / "feed")
+                before, rows = harness.fixes(feed)
+                if rows:
+                    more = self.more_after(feed, before, rows, Path(tmp) / "all", None)
+                    self.assertEqual(set(more) & {r["code"] for r in rows}, set())
+
+    def test_fixes_wait_for_rows_that_cannot_be_read(self):
+        # A row with a cell too many is skipped, and what it says could change these fixes.
+        waiting = {
+            ("fixes-names", "stops.txt"): {
+                "mixed_case_recommended_field",
+                "missing_recommended_field",
+                "missing_stop_name",
+            },
+            ("fixes-names", "routes.txt"): {"mixed_case_recommended_field"},
+            ("fixes-names", "trips.txt"): {"mixed_case_recommended_field", "missing_recommended_field"},
+            ("fixes-names", "stop_times.txt"): {"missing_recommended_field"},
+            ("fixes-stops", "stops.txt"): {"bidirectional_exit_gate"},
+            ("fixes-stops", "pathways.txt"): {"bidirectional_exit_gate"},
+            ("fixes-shapes", "trips.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-shapes", "stop_times.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-shapes", "stops.txt"): {"equal_shape_distance_diff_coordinates"},
+            ("fixes-rows", "calendar_dates.txt"): {"service_has_no_active_day_of_the_week"},
+        }
+        for (name, filename), codes in waiting.items():
+            with self.subTest(fixture=name, filename=filename), tempfile.TemporaryDirectory() as tmp:
+                feed = harness.materialize(name, Path(tmp) / "feed")
+                with open(feed / filename, "a") as f:
+                    f.write("x" + "," * 30 + "\n")
+                notices, rows = harness.fixes(feed)
+                self.assertLessEqual(codes, {n["code"] for n in notices})
+                self.assertEqual(codes & {r["code"] for r in rows}, set())
+
+    def test_edits_keep_every_other_byte(self):
+        # The harness's own apply step: a fix must be all that a fixed feed differs by.
+        text = '\ufeff# note\r\nstop_id, stop_name ,"stop_desc"\r\nA, "x ""y""\r\nz" ,1\r\n\r\nB,b,"2"\r\nC,c,3'
+        rows = [
+            {"step": 1, "csv_row_number": 6, "action": "update", "field": "stop_desc", "new_value": 'say "hi"'},
+            {"step": 2, "csv_row_number": 6, "action": "update", "field": "stop_url", "new_value": "a,b"},
+            {"step": 1, "csv_row_number": 4, "action": "update", "field": "stop_id", "new_value": "A1"},
+            {"step": 1, "csv_row_number": 7, "action": "delete", "field": None, "new_value": None},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "feed").mkdir()
+            Path(tmp, "feed", "stops.txt").write_bytes(text.encode())
+            Path(tmp, "feed", "notes.md").write_bytes(b"\xff\r\n")
+            out = harness.apply_fixes(
+                Path(tmp, "feed"), [{"filename": "stops.txt", **r} for r in rows], Path(tmp, "out")
+            )
+            self.assertEqual((out / "notes.md").read_bytes(), b"\xff\r\n")
+            self.assertEqual(
+                (out / "stops.txt").read_bytes().decode(),
+                '\ufeff# note\r\nstop_id, stop_name ,"stop_desc",stop_url\r\nA1, "x ""y""\r\nz" ,1,\r\n\r\n'
+                'B,b,"say ""hi""","a,b"\r\n',
+            )
 
 
 # Every line becomes an 'open' record, so validate_load.sql parses every file with the whole-text parser

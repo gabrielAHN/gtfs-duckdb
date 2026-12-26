@@ -1,7 +1,7 @@
 extension:
   name: gtfs
   description: Import, validate and query GTFS transit feeds, including stations, routes, trips, pathways and route shapes
-  version: 1.1.0
+  version: 1.2.0
   language: C++
   build: cmake
   license: MIT
@@ -37,6 +37,9 @@ docs:
 
     - **Validate**: `PRAGMA gtfs_validate('feed')` checks the feed without importing it and returns one row per kind of
       problem. Every notice is then in the `gtfs_validation_notices` table, and `gtfs_validation_rules()` lists the rules.
+    - **Fix**: after a validation, `gtfs_validation_fixes()` returns the edits that clear the problems the feed's own data
+      can answer, such as dates written another way, repeated rows or names in capitals: file, row, column, the value now
+      and the new one. It does not change the files.
     - **Import**: `PRAGMA gtfs_import('feed')` builds the tables the query functions read. Importing again replaces the
       dataset and keeps edits made in the `Edit*` tables. `PRAGMA gtfs_refresh` rebuilds after an edit.
     - **Query**: `get_stations_table_data()`, `get_routes_table_data()`, `get_trips_table_data()`, `get_station_info(...)`,
@@ -52,8 +55,8 @@ docs:
     - For feeds too large to validate in one transaction, `gtfs_validate_sql('feed')` returns the same checks as separate
       statements to run one by one.
     - Functions that return geometry need the `spatial` extension loaded.
-    - The function table below also lists the internal parts of `gtfs_validate`: `gtfs_vc_*`, `gtfs_vr_*`,
-      `gtfs_validate_rules_*` and most of `gtfs_validation_*`. They can change in any release.
+    - The function table below also lists the internal parts of `gtfs_validate`: `gtfs_vc_*`, `gtfs_vf_*`,
+      `gtfs_vr_*`, `gtfs_validate_rules_*` and most of `gtfs_validation_*`. They can change in any release.
 
     See the [function reference](https://github.com/gabrielAHN/gtfs-duckdb/blob/main/docs/functions.md) and
     [how validation works](https://github.com/gabrielAHN/gtfs-duckdb/blob/main/docs/validation.md).

@@ -40,6 +40,7 @@ the whole feed's service coverage.
 | `sql/validate_rules_routes_calendar.sql` | macros | routescal | `gtfs_validate_rules_routes_calendar()` |
 | `sql/validate_rules_shapes.sql` | macros | shapes | `gtfs_validate_rules_shapes()` |
 | `sql/validate_rules_generated.sql` | macros | generated | `gtfs_validate_rules_generated()`: the validators Java generates from schema annotations (primary and foreign keys, start/end ranges, lat/lon points, mixed case) |
+| `sql/validate_fixes.sql` | macros | fixes | `gtfs_validation_fixes()`, `gtfs_validation_fixable_codes()` and their `gtfs_vf_*` helpers; `gtfs_validate` does not run them |
 
 A *macro* section holds only `CREATE OR REPLACE MACRO` statements; the extension registers them as functions at
 `LOAD`. A *statement* section holds no macros; `PRAGMA gtfs_validate` executes it.
@@ -336,6 +337,40 @@ The severity is not part of the notice: `validate_finish.sql` takes it from the 
   physical plan of a query after a validation; `PlanTest` uses it to check that the stop distance rules hash-join on
   their grid cells.
 
+## Fixes (`validate_fixes.sql`)
+
+`gtfs_validation_fixes()` unions one table macro per group (`gtfs_vf_cells()`, `gtfs_vf_names()`, ...), each with the
+columns `code, notice, filename, csv_row_number, action, field, old_value, new_value, description`, and adds `step` and
+`severity`. The macros read what the PRAGMA leaves in the session, `gtfs_validation_notices` and the typed rows, never
+the files. A row with a value the validator could not read is not among the typed rows, so `gtfs_vf_cells()` works from
+the notice's own text. `gtfs_vf_codes()` lists the codes in the order their edits apply.
+
+A fix must:
+
+1. come from the feed's data alone and be the only answer. Two ids that differ only in case are no answer for a third.
+   Two values that contradict each other are none either: a swap clears the notice, but so does changing one of them.
+   A rejected row is not among the typed rows. So when a fix needs something to be absent ("no trip stops at this
+   station") or the only one (the name of a stop, how the feed spells a word), it checks `gtfs_validation_parsed()` of
+   the file that would have it, unless the rule of its notice does. Nor does a join find a row whose id is written
+   differently (`t1` for `T1`): a fix that needs all the rows of an id checks `gtfs_vf_rows_known()`, and one that needs
+   the row an id refers to must not take a missing one for none. Of two rows with one key (`duplicate_key`) only a
+   person knows which is right: `gtfs_vf_rows_known()` is false for their id, and a fix that takes an answer from a row
+   of another id checks that id with `gtfs_vf_shared_ids()`;
+2. clear its notice, alone and together with all the others, and leave no notice more of any ERROR or WARNING code in
+   its fixture and on the real feeds you try it on;
+3. in `new_value`, build on the earlier steps' edits of the same cell, because consumers keep only the last one. A
+   missing headsign, for example, takes the mixed-case form of the stop's name;
+4. give rows that depend on each other the same `notice`, so a consumer that fixes one notice gets all of them. The
+   distances of shape points are the exception. Each edit is under one notice of its code, and a consumer makes all the
+   edits of the code: listed under every notice that needs them, they would grow with the square of the points that
+   share a distance;
+5. have the same value after other fixes are made, because a consumer can make them one at a time and keep the rest. So
+   read a value that another fix writes as that fix leaves it: a name in mixed case, or for a trip without a headsign
+   the one its stops show.
+
+To add a code, add it to `gtfs_vf_codes()` and to a group's macro, put a row that has a fix and one that looks like it
+but has none in a `fixes-*` fixture, and list the code in [validation.md](validation.md#fixes).
+
 ## URLs with non-ASCII hosts (IDN)
 
 `gtfs_vc_url_ok` ports commons-validator 1.6 `UrlValidator.isValid`, which converts the authority with
@@ -366,7 +401,7 @@ of nested lambdas.
   (`reason`, and the oracle's notices we lack and ours it lacks, as `missing` and `extra`): check the differences by
   hand, then record them with `harness.py expect <name> --known '<reason>'`; the test requires exactly those, and a
   later `expect` keeps them. Name fixtures by group: `core-`, `generated-`, `stops-`,
-  `stoptimes-`, `routescal-`, `shapes-`. The oracle exports at most 1000 notices per code; keep fixtures small.
+  `stoptimes-`, `routescal-`, `shapes-`, `fixes-`. The oracle exports at most 1000 notices per code; keep fixtures small.
 - `python3 -m unittest discover -s test -p 'test_validation.py' -v` runs every fixture on DuckDB 2.0.0 and 1.4.3 and
   compares our notices with expected.json (decimals with a relative tolerance of 1e-6, coordinate pairs such as a
   shape match location with 1e-9; a zero must have the same sign, since report.json prints `-0.0`, and NaN matches
@@ -374,6 +409,10 @@ of nested lambdas.
   (groups: core, generated, stops, stoptimes, routescal, shapes) limits the comparison to codes the stops group owns;
   codes shared with another group must then only produce no extra notice. CI runs the same tests against the built
   extension (`GTFS_EXTENSION`).
+- The `fixes-*` fixtures also hold `fixes.json`, the edits `gtfs_validation_fixes()` returns for them, one per line.
+  `python3 test/validation/harness.py fixes <name>` writes it: read the edits before you commit it. `FixTest` in
+  `test_validation.py` compares the edits, makes them with `harness.apply_fixes` (which keeps every other byte of the
+  files) and validates the result, with all edits and with those of each code alone.
 - `python3 test/validation/harness.py diff <feed dir or zip>` compares a feed with the oracle, code by code. For a
   zip the oracle reads the zip itself and the port its root files; a zip with GTFS files in a subfolder is an error.
 - `python3 test/validation/gen_loader.py --check` fails when the generated loader blocks are out of date.

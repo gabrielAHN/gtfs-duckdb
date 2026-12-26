@@ -1,0 +1,15 @@
+[
+ ["foreign_key_violation", "stops.txt", 34, "update", "parent_station", "gl", "GL", "Write the id as stops.txt does."],
+ ["same_stop_and_route_url", "stops.txt", 4, "update", "stop_url", "https://example.org/valley", null, "Empty the stop URL that repeats the route URL."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 10, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
+ ["forbidden_continuous_pickup_drop_off", "routes.txt", 10, "update", "continuous_pickup", "0", null, "Empty the value: the stops of the route have pickup or drop-off windows."],
+ ["missing_recommended_field", "trips.txt", 11, "update", "trip_headsign", null, "Third Stop", "Use the name of the last stop."],
+ ["station_with_parent_station", "stops.txt", 18, "update", "parent_station", "RT", null, "Empty the parent station: a station cannot have one."],
+ ["wrong_parent_location_type", "stops.txt", 26, "update", "location_type", "0", "1", "Mark HP as a station: it is the parent of this location."],
+ ["bidirectional_exit_gate", "pathways.txt", 3, "update", "is_bidirectional", "1", "0", "Make the exit gate one-way."],
+ ["stop_time_with_arrival_before_previous_departure_time", "stop_times.txt", 20, "update", "arrival_time", "00:10:00", "24:10:00", "Count the hours after midnight on from 24."],
+ ["stop_time_with_arrival_before_previous_departure_time", "stop_times.txt", 20, "update", "departure_time", "00:10:00", "24:10:00", "Count the hours after midnight on from 24."],
+ ["service_has_no_active_day_of_the_week", "calendar.txt", 6, "delete", null, null, null, "Delete the row: the service only runs on the days calendar_dates.txt adds."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 39, "update", "shape_dist_traveled", "700.0", "1400.02", "Spread the distances from 700.0 to 2800.0 along the line."],
+ ["trip_distance_exceeds_shape_distance_below_threshold", "stop_times.txt", 20, "update", "shape_dist_traveled", "2850.0", "2800.0", "Put the last stop at the end of the shape."]
+]

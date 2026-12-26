@@ -1,0 +1,12 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,stop_timezone,stop_url
+S1,First Stop,40.7500,-73.9800,,America/New_York,
+S2,Second Stop,40.7600,-73.9700,,,
+S3,Comma Stop,"40,7700","-73,9600",,,
+S4,Zone Stop,40.7800,-73.9500,,america/new york,
+S5,Unknown Zone,40.7900,-73.9400,,Mars/Base,
+S6,Integer Stop,40.8000,-73.9300,0.0,,
+S7,"Broken
+Stop",40.8100,-73.9200,,,
+S8," Spaced ""Stop"", North ",40.8200,-73.9100,,,"https://example.org/a
+b"
+S9,Thousand Stop,"100,500",-73.9000,,,

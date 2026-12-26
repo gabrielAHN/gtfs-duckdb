@@ -1,0 +1,6 @@
+route_id,service_id,trip_id,trip_headsign,shape_id
+R1,SV,T1,Bay Street,
+R1,SV,T2,Bay Street,
+R1,SV,T3,Bay Street,
+R1,SV,T4,,
+R1,SV,T5,Bay Street,SH

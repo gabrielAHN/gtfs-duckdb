@@ -1,0 +1,27 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+ST1,Central Station,40.7500,-73.9800,1,
+E1,Main Entrance,40.7501,-73.9801,2,ST1
+E2,,40.7505,-73.9805,2,ST1
+N1,,40.7502,-73.9802,3,ST1
+N2,,40.7503,-73.9803,3,ST1
+P1,Central Platform,40.7504,-73.9804,0,ST1
+ST2,Served Station,40.7600,-73.9700,1,ST1
+P2,Served Platform,40.7601,-73.9701,0,ST2
+ST3,Childless Station,40.7700,-73.9600,1,ST1
+H1,Path Hub,40.7800,-73.9500,0,
+E3,Hub Entrance,40.7801,-73.9501,2,H1
+S1,First Stop,40.7900,-73.9400,0,
+S2,Second Stop,40.8000,-73.9300,0,
+S3,Third Stop,40.8100,-73.9200,0,
+S4,Far Child,40.9000,-73.8000,0,st1
+ST4,North Station,40.8200,-73.9100,1,
+ST4,North Terminal,40.8201,-73.9101,1,
+P4,,40.8202,-73.9102,0,ST4
+S5,Harbor Terminal,40.8300,-73.9000,0,
+S6,Harbor Terminal,40.8303,-73.9003,0,
+ST5,West Station,40.8400,-73.8900,1,
+E5,West Entrance,40.8401,-73.8901,2,ST5
+P5,West Platform,40.8402,-73.8902,0,ST5
+P6,West Track,40.8403,-73.8903,0,ST5
+B6,West Boarding Area,40.8403,-73.8903,4,P6
+ST6,West Annex,40.8420,-73.8920,1,st5

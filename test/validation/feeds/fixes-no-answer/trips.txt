@@ -1,0 +1,21 @@
+route_id,service_id,trip_id,trip_headsign,shape_id
+R1,SV,T1,Second Stop,SH2
+R1,SV,T2,Second Stop,SH2
+R2,WI,T3,Third Stop,
+R3,SV,T4,Second Stop,SH2
+R4,SV,T5,,SH_1
+R5,SV,T6,Second Stop,SH2
+R1,SV,T7,,
+R5,SV,T8,Harbor,
+R5,SV,T9,,
+R6,SV,T10,West,
+R6,SV,T11,Third Stop,
+R6,SV,T12,Third Stop,
+R6,SV,T13,Third Stop,
+R6,SV,T14,Third Stop,
+R6,SV,T15,Third Stop,
+R6,SV,T16,Third Stop,
+R6,SV,T17,Third Stop,
+R6,SV,T18,Third Stop,
+R6,SV,T19,Third Stop,
+R6,SV,T20,Second Stop,

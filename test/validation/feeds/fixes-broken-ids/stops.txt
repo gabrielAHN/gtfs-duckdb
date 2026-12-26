@@ -1,0 +1,28 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station
+S1,First Stop,40.7500,-73.9800,0,
+S2,Second Stop,40.7600,-73.9700,0,
+S3,Third Stop,40.7700,-73.9600,0,
+PD,Depot Platform,40.7800,-73.9500,0,gone
+RT,Root Station,40.7900,-73.9400,1,
+P1,Root Platform,40.7901,-73.9401,0,RT
+E1,Root Entrance,40.7902,-73.9402,2,RT
+N1,,40.7903,-73.9403,3,RT
+N2,,40.7904,-73.9404,3,RT
+ST,Central Station,40.7905,-73.9405,1,RT
+P2,Central Platform,40.7906,-73.9406,0,ST
+St,Upper Station,40.8000,-73.9300,1,
+P3,Upper Platform,40.8001,-73.9301,0,St
+SP,Park Station,40.7907,-73.9407,1,RT
+P4,Park Platform,40.7908,-73.9408,0,SP
+HI,Harbor Hub,40.8100,-73.9200,0,
+P5,Harbor Platform,40.8101,-73.9201,0,HI
+Hi,Hill Stop,40.8110,-73.9210,0,
+B1,Harbor Boarding,40.8102,-73.9202,4,hi
+HJ,Jetty Hub,40.8200,-73.9100,0,
+P6,Jetty Platform,40.8201,-73.9101,0,HJ
+Hj,Jewel Stop,40.8210,-73.9110,0,
+HK,Kiosk Hub,40.8300,-73.9000,0,
+P7,Kiosk Platform,40.8301,-73.9001,0,HK
+Hk,Knoll Stop,40.8310,-73.9010,0,
+HP,Palm Hub,40.8400,-73.8900,0,
+P8,Palm Platform,40.8401,-73.8901,0,HP

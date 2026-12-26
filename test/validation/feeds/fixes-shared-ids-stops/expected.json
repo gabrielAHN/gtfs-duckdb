@@ -1,0 +1,97 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 3,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "service_id",
+    "fieldValue1": "SV",
+    "filename": "calendar.txt",
+    "newCsvRowNumber": 3,
+    "oldCsvRowNumber": 2
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "duplicate_key",
+   "notice": {
+    "fieldName1": "stop_id",
+    "fieldValue1": "E1",
+    "filename": "stops.txt",
+    "newCsvRowNumber": 6,
+    "oldCsvRowNumber": 5
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "pathway_dangling_generic_node",
+   "notice": {
+    "csvRowNumber": 6,
+    "parentStation": "RT",
+    "stopId": "E1",
+    "stopName": "Root Passage"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 3,
+    "serviceId": "SV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 4,
+    "serviceId": "SVN"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 8,
+    "stopId": "P1",
+    "stopName": "Root Platform"
+   },
+   "severity": "WARNING"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

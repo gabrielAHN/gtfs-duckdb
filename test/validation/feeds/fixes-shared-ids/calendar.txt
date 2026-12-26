@@ -1,0 +1,6 @@
+service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date
+SV,1,1,1,1,1,1,1,20260101,20271231
+SVD,0,0,0,0,0,0,0,20260101,20271231
+SVD,1,1,1,1,1,0,0,20260101,20271231
+SVE,0,0,0,0,0,0,0,20260101,20271231
+SVN,0,0,0,0,0,0,0,20260101,20271231

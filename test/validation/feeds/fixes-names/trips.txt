@@ -1,0 +1,33 @@
+route_id,service_id,trip_id,trip_headsign,direction_id
+R1,SV,T1,,
+R2,SV,T2,DOWNTOWN VIA MAIN STREET,
+R3,SV,T3,To JFK Airport,
+R4,SV,T4,,
+R5,SV,T5,Paseo de la Reforma,
+R6,SV,T6,Harbor View,
+R7,SV,T7,,
+R5,SV,T8,,
+R6,SV,T9,,
+R5,SV,T10,,
+R8,SV,T11,Clockwise,0
+R8,SV,T12,,1
+R8,SV,T13,,0
+R7,SV,T14,,
+R9,SV,T15,,
+R9,SV,T16,,
+R9,SV,T17,,
+R10,SV,T18,,
+R10,SV,T19,,
+R10,SV,T20,,
+R11,SV,T21,POND VIEW LOOP,
+R11,SV,T22,Pond View Loop,
+R11,SV,T23,,
+R9,SV,T24,Harbor View,
+R11,SV,T25,Uptown,
+R11,SV,T26,Downtown,
+R11,SV,T27,,
+R11,SV,T28,,1
+R12,SV,T29,Night Owl,
+R12,SV,T30,,
+R13,SV,T31,Uptown,
+R13,SV,T32,,

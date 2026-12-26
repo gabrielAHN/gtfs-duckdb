@@ -1,0 +1,198 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "bidirectional_exit_gate",
+   "notice": {
+    "csvRowNumber": 4,
+    "isBidirectional": 1,
+    "pathwayMode": 7
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "equal_shape_distance_diff_coordinates",
+   "notice": {
+    "actualDistanceBetweenShapePoints": 278.986656109143,
+    "csvRowNumber": 5,
+    "prevCsvRowNumber": 4,
+    "prevShapeDistTraveled": 1400.0,
+    "prevShapePtSequence": 3,
+    "shapeDistTraveled": 1400.0,
+    "shapeId": "SH",
+    "shapePtSequence": 4
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "stop_sequence",
+    "fieldValue": "x",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 15,
+    "fieldName": "stop_sequence",
+    "fieldValue": "x",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "exception_type",
+    "fieldValue": "x",
+    "filename": "calendar_dates.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stop_sequence",
+    "fieldValue": "x",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "pathway_mode",
+    "fieldValue": "x",
+    "filename": "pathways.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "stop_sequence",
+    "fieldValue": "x",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "length",
+    "filename": "pathways.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 15,
+    "fieldName": "stop_name",
+    "fieldValue": "DEKALB AV",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "service_has_no_active_day_of_the_week",
+   "notice": {
+    "csvRowNumber": 3,
+    "serviceId": "SVN"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "start_and_end_range_out_of_order",
+   "notice": {
+    "csvRowNumber": 14,
+    "endFieldName": "departure_time",
+    "endValue": "12:10:00",
+    "filename": "stop_times.txt",
+    "startFieldName": "arrival_time",
+    "startValue": "12:12:00"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "station_with_parent_station",
+   "notice": {
+    "csvRowNumber": 8,
+    "parentStation": "ST",
+    "stopId": "H",
+    "stopName": "Served Hall"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "unused_station",
+   "notice": {
+    "csvRowNumber": 8,
+    "stopId": "H",
+    "stopName": "Served Hall"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "wrong_parent_location_type",
+   "notice": {
+    "csvRowNumber": 11,
+    "expectedLocationType": 1,
+    "locationType": 2,
+    "parentCsvRowNumber": 10,
+    "parentLocationType": 0,
+    "parentStation": "P",
+    "parentStopName": "Served Hub",
+    "stopId": "E4",
+    "stopName": "Hub Door"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

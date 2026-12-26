@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,7 @@ MACRO_SECTIONS = [
     "validate_rules_routes_calendar",
     "validate_rules_shapes",
     "validate_rules_generated",
+    "validate_fixes",
 ]
 # Sections PRAGMA gtfs_validate executes, with placeholders replaced before parsing.
 STATEMENT_SECTIONS = ["validate_schema", "validate_begin", "validate_load", "validate_missing", "validate_finish"]
@@ -210,6 +212,95 @@ def notices(feed_dir, date=DEFAULT_DATE, bin=None):
     return run(feed_dir, date, bin)["notices"]
 
 
+def fixes(feed_dir, date=DEFAULT_DATE, bin=None):
+    """Validates feed_dir and returns (its notices, the edits gtfs_validation_fixes() proposes for them)."""
+    query = "SELECT * REPLACE (notice::VARCHAR AS notice) FROM gtfs_validation_fixes() ORDER BY ALL"
+    out = run(feed_dir, date, bin, {"fixes": query})
+    for row in out["fixes"]:
+        row["notice"] = json.loads(row["notice"])
+    return out["notices"], out["fixes"]
+
+
+# ---------------------------------------------------------------- applying fixes
+
+# gtfs_vc_token_re() of sql/validate_core.sql: one token per value, its separator first (LF starts a record).
+TOKEN = re.compile(
+    r'\n#[^\n]*|[,\n][\x00-\x09\x0B-\x20]*"(?:[^"]|"")*\Z|[,\n][\x00-\x09\x0B-\x20]*"(?:[^"]|"")*"[^,\n]*|[,\n][^,\n]*'
+)
+OPEN = re.compile(r'.[\x00-\x20]*"(?:[^"]|"")*', re.S)
+SPACES = "".join(map(chr, range(33)))
+
+
+def _records(text):
+    """(line, raw text, LF or nothing) of each CSV record of a file as the validator counts them: `line` is the one the
+    record ends on, its csv_row_number. Only a quoted value makes a record longer than a line."""
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        while '"' in raw and not raw.startswith("#") and i + 1 < len(lines):
+            if not OPEN.fullmatch(TOKEN.findall("\n" + raw)[-1]):
+                break
+            i += 1
+            raw += "\n" + lines[i]
+        yield i + 1, raw, "\n" if i + 1 < len(lines) else ""
+        i += 1
+
+
+def _token_value(token):
+    body = token[1:].strip(SPACES)
+    if not body.startswith('"'):
+        return body
+    return re.match(r'"((?:[^"]|"")*)', body).group(1).replace('""', '"')
+
+
+def _edited(raw, columns, edits, added):
+    """The record with each {field: new value} written in and a value for each added column; every other value keeps its
+    text."""
+    # The CR of a CRLF line belongs to its last token.
+    cr = "\r" if raw.endswith("\r") else ""
+    tokens = TOKEN.findall("\n" + raw.removesuffix("\r")) + [","] * len(added)
+    for field, value in edits.items():
+        i, value = (columns + added).index(field), value or ""
+        quoted = tokens[i][1:].lstrip(SPACES).startswith('"')
+        if value and (quoted or re.search(r'[",\r\n]|^[\x00-\x20#]|[\x00-\x20]\Z', value)):
+            value = '"' + value.replace('"', '""') + '"'
+        tokens[i] = tokens[i][0] + value
+    return "".join(tokens)[1:] + cr
+
+
+def apply_fixes(feed_dir, fix_rows, out_dir):
+    """Copies feed_dir to out_dir with edits of gtfs_validation_fixes() made as it documents: by the line a record ends
+    on, the highest step last, a delete over updates, a column the file lacks added. Everything else keeps its bytes."""
+    edits = defaultdict(lambda: defaultdict(list))
+    for row in sorted(fix_rows, key=lambda r: r["step"]):
+        edits[row["filename"]][row["csv_row_number"]].append(row)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True)
+    for path in Path(feed_dir).iterdir():
+        if path.name not in edits:
+            shutil.copyfile(path, out_dir / path.name)
+            continue
+        todo, columns, added, out = dict(edits[path.name]), None, [], []
+        bom, text = re.match("(\ufeff{0,2})(.*)", path.read_bytes().decode("utf-8", "surrogateescape"), re.S).groups()
+        for line, raw, end in _records(text):
+            rows = todo.pop(line, [])
+            if any(r["action"] == "delete" for r in rows):
+                continue
+            new = {r["field"]: r["new_value"] for r in rows}
+            if columns is None and raw.strip(SPACES) and not raw.startswith("#"):
+                columns = [_token_value(t) for t in TOKEN.findall("\n" + raw)]
+                fields = [r["field"] for rows in todo.values() for r in rows if r["action"] == "update"]
+                added = sorted(set(fields) - set(columns))
+                new = {field: field for field in added}
+            row = raw.strip(SPACES) and not raw.startswith("#")
+            out.append((_edited(raw, columns, new, added) if new or (added and row) else raw) + end)
+        if todo:
+            raise RuntimeError(f"{path.name} has no record that ends on line {sorted(todo)}")
+        (out_dir / path.name).write_bytes((bom + "".join(out)).encode("utf-8", "surrogateescape"))
+    return out_dir
+
+
 def plan(feed_dir, sql, date=DEFAULT_DATE, bin=None):
     """Validates feed_dir, then returns the physical plan of `sql` as a flat list of {"name", "extra_info"} operators."""
     bin = bin or duckdb_bins()[0]
@@ -268,7 +359,7 @@ def materialize(name, dest):
             if f.is_file() and not f.name.startswith(("_", "expected")):
                 shutil.copyfile(f, dest / f.name)
     for f in src.iterdir():
-        if f.is_file() and not f.name.startswith("_") and f.name != "expected.json":
+        if f.is_file() and not f.name.startswith("_") and f.name not in ("expected.json", "fixes.json"):
             shutil.copyfile(f, dest / f.name)
     if (src / "_remove").exists():
         for line in (src / "_remove").read_text().split():
@@ -278,6 +369,21 @@ def materialize(name, dest):
 
 def expected(name):
     return json.loads((FEEDS / name / "expected.json").read_text())
+
+
+# The columns of gtfs_validation_fixes() that fixes.json lists, one edit per line.
+EDIT = ("code", "filename", "csv_row_number", "action", "field", "old_value", "new_value", "description")
+
+
+def edits(fix_rows):
+    """The rows of gtfs_validation_fixes() as fixes.json lists them, in the order they apply."""
+    return [[row[k] for k in EDIT] for row in fix_rows]
+
+
+def expected_edits(name):
+    """The edits recorded for a fixture (harness.py fixes), None when it has none."""
+    path = FEEDS / name / "fixes.json"
+    return json.loads(path.read_text()) if path.exists() else None
 
 
 # ---------------------------------------------------------------- oracle
@@ -508,7 +614,7 @@ def main(argv):
     import argparse
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "expect", "diff"])
+    ap.add_argument("cmd", choices=["run", "expect", "fixes", "diff"])
     ap.add_argument("targets", nargs="+")
     ap.add_argument("--date", default=DEFAULT_DATE)
     ap.add_argument("--bin")
@@ -535,6 +641,14 @@ def main(argv):
             path.write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
             known = out.get("known_differences")
             print(name, Counter(r["code"] for r in rows), f"known: {known['reason']}" if known else "")
+        return 0
+    if a.cmd == "fixes":
+        for name in a.targets:
+            with tempfile.TemporaryDirectory() as tmp:
+                rows = edits(fixes(materialize(name, Path(tmp) / "feed"), a.date, a.bin)[1])
+            lines = ",\n".join(" " + json.dumps(row, ensure_ascii=False) for row in rows)
+            (FEEDS / name / "fixes.json").write_text(f"[\n{lines}\n]\n")
+            print(name, len(rows), "edits")
         return 0
     with tempfile.TemporaryDirectory() as tmp:
         feed = _feed_dir(a.targets[0], tmp)

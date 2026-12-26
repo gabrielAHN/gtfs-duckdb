@@ -1,0 +1,14 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,route_url,continuous_pickup
+R1,A,1,Main Street,3,,
+RA,A,2,Second Avenue,3,,
+RB,A,3,Third Avenue,3,,
+SQ,A,4,Fourth Avenue,3,,
+SQ,A,5,Fifth Avenue,3,,
+RH,A,6,Harbor Loop,3,,0
+RI,A,7,Island Loop,3,,0
+RI,A,8,Inlet Loop,3,,0
+RN,A,9,Night Owl,3,,0
+RU,A,10,Upper Line,3,https://example.org/upper,
+RU,A,11,Union Line,3,https://example.org/union,
+RV,A,12,Valley Line,3,https://example.org/valley,
+RK,A,13,Kiosk Line,3,,

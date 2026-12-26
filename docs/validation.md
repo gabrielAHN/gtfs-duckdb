@@ -56,6 +56,104 @@ use. If automatic loading is turned off, run `LOAD json;` first.
 From the command line, [GTFS Tools](https://github.com/gabrielAHN/gtfs-tools) runs it on a zip, a folder or a URL:
 `gtfs-tools validate feed.zip`.
 
+## Fixes
+
+`gtfs_validation_fixes()` returns the edits that clear notices of the last validation, worked out from the feed's own
+data. It changes nothing: write the edits to the files, then validate them again.
+
+```sql
+PRAGMA gtfs_validate('feed');
+SELECT code, filename, csv_row_number, action, field, old_value, new_value
+FROM gtfs_validation_fixes()
+ORDER BY step, filename, csv_row_number;
+```
+
+| code | filename | csv_row_number | action | field | old_value | new_value |
+|---|---|---|---|---|---|---|
+| invalid_date | calendar.txt | 2 | update | start_date | 2026-01-05 | 20260105 |
+| mixed_case_recommended_field | stops.txt | 3 | update | stop_name | ATLANTIC AV/108 ST | Atlantic Av/108 St |
+| duplicate_key | stops.txt | 9 | delete | NULL | NULL | NULL |
+
+Each row is one edit:
+
+- `code`, `severity` and `notice` are the notice it is for. A notice can need several edits, and one edit can clear
+  several notices. Make the edits of a shape's `shape_dist_traveled` together: some of them alone can put its distances
+  out of order.
+- `filename` and `csv_row_number` are the record to edit: the one that ends on that line of the file. The header is
+  line 1, and a line break in a quoted value makes a record longer than a line.
+- `action` is `update`, which writes `new_value` in the column `field` (NULL: empty), or `delete`, which removes the
+  record. When the file has no such column, add it.
+- `old_value` is the value now. Numbers, dates and times are written as the validator reads them, so `1.50` is `1.5`.
+- `step` is the order the edits apply in, one number for each code. When several edits write one cell, the last one is
+  the result: it includes the ones before it. A deleted record needs none of its other edits.
+- `description` says what the edit does.
+
+A notice has a fix only when the data leaves one answer and the rule accepts it. `route-5` in `trips.txt` becomes
+`Route-5` when that is the only route it can be; a stop time at `central` stays when `Central` is a station, because
+trips stop at its platforms; one of trip `t1` stays when it does not fit among those of `T1` (it has the `stop_sequence`
+of one of them, or between the two trips' the times go back or the distances do not go up); `01/02/2026` stays, because
+it can be a day in January or February. A service that ends before it starts stays too: its dates can be swapped, or one
+of them can have the wrong year. So does an arrival a few minutes after its own departure: the two can be swapped, or
+either can be wrong.
+`gtfs_validation_fixable_codes()` lists the 44 of the 111 codes that can have one, and what it does:
+
+| Edit | Codes |
+|---|---|
+| Write the value the way GTFS does | `leading_or_trailing_whitespaces`, `new_line_in_value`, `invalid_color`, `invalid_date`, `invalid_time`, `invalid_integer`, `invalid_float`, `invalid_timezone` |
+| Write the id as the other file does | `foreign_key_violation` |
+| Write a name in mixed case, without text it repeats, or as a related row has it | `mixed_case_recommended_field`, `route_long_name_contains_short_name`, `route_short_name_too_long`, `missing_stop_name`, `missing_recommended_field` (a trip's headsign) |
+| Empty a value that is not allowed there or repeats another | `same_name_and_description_for_route`, `same_name_and_description_for_stop`, `same_stop_and_route_url`, `number_out_of_range`, `forbidden_continuous_pickup_drop_off`, `station_with_parent_station`, `stop_access_specified_for_stop_with_no_parent_station`, `stop_access_specified_for_incorrect_location`, `irrelevant_max_slope_set_for_pathway_mode`, `forbidden_arrival_or_departure_time`, `forbidden_shape_dist_traveled` |
+| Write the value the other rows and columns call for | `route_color_contrast`, `wrong_parent_location_type`, `bidirectional_exit_gate`, `stop_time_with_only_arrival_or_departure_time`, `missing_trip_edge`, `stop_time_timepoint_without_times`, `missing_timepoint_value`, `invalid_pickup_drop_off_window`, `start_and_end_range_out_of_order` (a departure after midnight), `stop_time_with_arrival_before_previous_departure_time` |
+| Write distances that grow along the shape | `equal_shape_distance_diff_coordinates`, `equal_shape_distance_diff_coordinates_distance_below_threshold`, `trip_distance_exceeds_shape_distance`, `trip_distance_exceeds_shape_distance_below_threshold` |
+| Delete a row nothing needs | `empty_row`, `duplicate_key` (an exact copy), `equal_shape_distance_same_coordinates`, `unused_shape`, `service_has_no_active_day_of_the_week` |
+
+The other codes have none, because the feed does not hold the answer (a missing coordinate, a broken URL, next season's
+dates) or more than one would do (two stops too close to each other, a trip that is too fast).
+
+Names are the exception: capitals hide how a name is spelled, so `mixed_case_recommended_field` writes the likeliest
+spelling, not a certain one. It writes a word the way most of the feed's other names do, and in a tie the way with fewer
+capitals. A name whose words in capitals all have up to four letters always counts for this: `KING HWY/E 35 St` keeps
+`HWY` in capitals in the other names. One with a longer word in capitals counts only when its other words are ordinary
+ones: `SEPTA Regional Rail` keeps `SEPTA`, and `FRANKLIN Av/Elm St` keeps `FRANKLIN`, but `KINGS HWY/E 35 St` says
+nothing. When no name has the word, the name stays as it is if the word can be an acronym or a small word (up to four
+letters and not a common street word, such as `US` or `DE`) or can be written in two ways (`MACDONALD`). Any other word
+of five letters or more is written as a word, also a name with a capital inside or a long acronym: `LASALLE` becomes
+`Lasalle`, and `SEPTA` becomes `Septa`. Read these edits before you apply them.
+
+A trip without a headsign gets the one its stops show (`stop_headsign`), else the one of the route's other trips with
+the same stops in the same direction (their own, or the one their stops show), else the name of its last stop. It gets
+none when that name does not say where the trip goes: the trip has another stop of that name, or the route's other trips
+that end there, or at another stop of that name, show something else.
+
+A time more than 12 hours before the one it follows is a time after midnight: `23:50:00`, then `00:10:00`, becomes
+`24:10:00`, and a pickup window from `22:00:00` to `01:00:00` ends at `25:00:00`. A shorter step back has no fix.
+
+A color of one, two, four or five digits gets back the leading zeros that a spreadsheet removes: `4080` becomes
+`004080`. Three digits stay as they are, because `123` can also be short for `112233`.
+
+Then validate the edited feed again. Rules that could not read a value before now can, so a fix can bring up a notice
+that was hidden: once a time is readable, or a stop time has its trip's id again, the trip can turn out to be too fast
+or to overlap another one of its block; once a line break is gone, a name can turn out to be in capitals. Some fixes
+also wait until every row of a file can be read, because the row that cannot may hold another answer. A fix that needs
+all the rows of a trip, route, shape or stop waits for its ids too: while a stop time refers to a trip `t1` that is not
+there, trip `T1` gets no headsign from its last stop, because that row can be its last one. And while two rows have one
+key (`duplicate_key`), the fixes that read one of them wait until you have deleted a row or changed its key. Fix and
+validate until there are no edits left.
+
+What the edits do on real feeds, all of them applied and the feed validated again (DuckDB v2.0.0, 2 threads, on the Mac
+described under [Speed](#speed)):
+
+| Feed | Errors | Warnings | Edits | Time to find them |
+|---|---|---|---|---|
+| BART | 0 | 146 → 12 | 2,004 | 0.1 s |
+| New York City Subway | 0 | 538 → 538 | 0 | 0.1 s |
+| New York City Subway (Mobility Database mdb-511) | 0 | 611 → 611 | 0 | 0.3 s |
+| San Diego MTS | 953 → 0 | 18,420 → 681 | 19,193 | 0.3 s |
+| MTA Brooklyn bus | 0 | 60,504 → 7,269 | 53,235 | 0.4 s |
+| MBTA | 0 | 1,996 → 1,608 | 400 | 0.5 s |
+| Chicago CTA | 102,962 → 0 | 96,311 → 6,162 | 194,780 | 3.6 s |
+| Budapest BKK | 1,883 → 1,725 | 7,585 → 7,171 | 581 | 0.6 s |
+
 ## Speed
 
 With GTFS Tools' 2 threads, validation takes about as long as the official validator's command line, or less. Measured
@@ -270,4 +368,8 @@ Each rule has small feeds whose expected notices are the official validator's ow
 `v9.0.1`), compared notice by notice, field by field, on DuckDB v2.0.0 and v1.4.3. A feed that shows one of the known
 differences above lists the notices that differ, and the test requires exactly those. Decimal fields such as
 distances and speeds must match to 6 significant digits, and coordinates to 9. A whole real feed, the New York City
-Subway, is compared the same way on both versions. See [validation-internals.md](validation-internals.md#testing).
+Subway, is compared the same way on both versions.
+
+The fixes of every such feed are applied to its files and the result is validated again: the notices the edits
+are for must be gone. For the feeds made for the fixes, with an example of every code, no other notice may appear
+either, and nothing may be left to fix. See [validation-internals.md](validation-internals.md#testing).

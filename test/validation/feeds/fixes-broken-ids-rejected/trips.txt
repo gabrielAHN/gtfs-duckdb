@@ -1,0 +1,3 @@
+route_id,service_id,trip_id,trip_headsign,direction_id
+R1,SV,T1,Third Stop,x
+R1,SV,TA,Third Stop,0

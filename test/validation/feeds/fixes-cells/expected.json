@@ -1,0 +1,469 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "route_color",
+    "fieldValue": "#1A2B3C",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "route_text_color",
+    "fieldValue": "#FFF",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "route_color",
+    "fieldValue": "0",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "route_text_color",
+    "fieldValue": "0xFFFFFF",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "route_color",
+    "fieldValue": "F00",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "route_text_color",
+    "fieldValue": "red",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_color",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "route_color",
+    "fieldValue": "4080",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "date",
+    "fieldValue": "2026.7.4",
+    "filename": "calendar_dates.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "end_date",
+    "fieldValue": "2027/12/31",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "start_date",
+    "fieldValue": "2026-01-01",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "end_date",
+    "fieldValue": "2027-1-5 00:00:00",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "start_date",
+    "fieldValue": "20260101.0",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "end_date",
+    "fieldValue": "20261301",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_date",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "start_date",
+    "fieldValue": "01/02/2026",
+    "filename": "calendar.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
+    "csvRowNumber": 12,
+    "fieldName": "stop_lat",
+    "fieldValue": "100,500",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stop_lat",
+    "fieldValue": "40,7700",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stop_lon",
+    "fieldValue": "-73,9600",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_float",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "shape_dist_traveled",
+    "fieldValue": "1,5",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "stop_sequence",
+    "fieldValue": "2.0",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "traversal_time",
+    "fieldValue": "30.0",
+    "filename": "pathways.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "route_type",
+    "fieldValue": "3.0",
+    "filename": "routes.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_integer",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "location_type",
+    "fieldValue": "0.0",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "arrival_time",
+    "fieldValue": "8:00",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "departure_time",
+    "fieldValue": "08:00 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "arrival_time",
+    "fieldValue": "8:10:5",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "departure_time",
+    "fieldValue": "0 days 08:10:30",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "arrival_time",
+    "fieldValue": "11:59:00 PM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "departure_time",
+    "fieldValue": "23:59:30.000",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "arrival_time",
+    "fieldValue": "1 days 00:05:00",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "departure_time",
+    "fieldValue": "24:05",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "arrival_time",
+    "fieldValue": "08:61:00",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "departure_time",
+    "fieldValue": "8h05",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "arrival_time",
+    "fieldValue": "12:10 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_time",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "departure_time",
+    "fieldValue": "12:10 AM",
+    "filename": "stop_times.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_timezone",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "stop_timezone",
+    "fieldValue": "america/new york",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_timezone",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "stop_timezone",
+    "fieldValue": "Mars/Base",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "invalid_url",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_url",
+    "fieldValue": "https://example.org/a\nb",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "leading_or_trailing_whitespaces",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_name",
+    "fieldValue": " Spaced \"Stop\", North ",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "leading_or_trailing_whitespaces",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_id",
+    "fieldValue": "T3 ",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "leading_or_trailing_whitespaces",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "service_id",
+    "fieldValue": " ",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "new_line_in_value",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_url",
+    "fieldValue": "https://example.org/a\nb",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "new_line_in_value",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "fieldValue": "To\nSecond",
+    "filename": "trips.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "new_line_in_value",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "stop_name",
+    "fieldValue": "Broken\nStop",
+    "filename": "stops.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "number_out_of_range",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "min_width",
+    "fieldType": "positive float",
+    "fieldValue": 0.0,
+    "filename": "pathways.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "number_out_of_range",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "stair_count",
+    "fieldType": "non-zero integer",
+    "fieldValue": 0,
+    "filename": "pathways.txt"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "number_out_of_range",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "traversal_time",
+    "fieldType": "positive integer",
+    "fieldValue": 0,
+    "filename": "pathways.txt"
+   },
+   "severity": "ERROR"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

@@ -1,0 +1,580 @@
+{
+ "date": "2026-11-24",
+ "notices": [
+  {
+   "code": "leading_or_trailing_whitespaces",
+   "notice": {
+    "csvRowNumber": 36,
+    "fieldName": "stop_headsign",
+    "fieldValue": " ",
+    "filename": "stop_times.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 13,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 14,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 15,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 16,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 17,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 18,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 19,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 2,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 20,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 21,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 24,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 28,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 29,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 31,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 33,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_field",
+   "notice": {
+    "csvRowNumber": 9,
+    "fieldName": "trip_headsign",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_recommended_file",
+   "notice": {
+    "filename": "shapes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 22,
+    "locationType": "STATION",
+    "stopId": "ST2"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "missing_stop_name",
+   "notice": {
+    "csvRowNumber": 7,
+    "locationType": "STOP",
+    "stopId": "S5"
+   },
+   "severity": "ERROR"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 10,
+    "fieldName": "stop_name",
+    "fieldValue": "JFK AIRPORT",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 11,
+    "fieldName": "stop_name",
+    "fieldValue": "plaza de la villa",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 16,
+    "fieldName": "stop_name",
+    "fieldValue": "CHURCH AV",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 18,
+    "fieldName": "stop_name",
+    "fieldValue": "SEPTA STATION",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 21,
+    "fieldName": "stop_name",
+    "fieldValue": "DEKALB PLAZA",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 22,
+    "fieldName": "trip_headsign",
+    "fieldValue": "POND VIEW LOOP",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "stop_name",
+    "fieldValue": "MAIN STREET",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 3,
+    "fieldName": "trip_headsign",
+    "fieldValue": "DOWNTOWN VIA MAIN STREET",
+    "filename": "trips.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "route_short_name",
+    "fieldValue": "GREEN LINE TROLLEY",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 4,
+    "fieldName": "stop_name",
+    "fieldValue": "ROOSEVELT AVE & 5TH ST",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 5,
+    "fieldName": "stop_name",
+    "fieldValue": "UNM - UTAC",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 6,
+    "fieldName": "stop_name",
+    "fieldValue": "XVIII. utca",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 7,
+    "fieldName": "route_long_name",
+    "fieldValue": "AIRPORT EXPRESS",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "route_desc",
+    "fieldValue": "Q BOULEVARD EAST",
+    "filename": "routes.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "mixed_case_recommended_field",
+   "notice": {
+    "csvRowNumber": 8,
+    "fieldName": "stop_name",
+    "fieldValue": "O'HARE'S CORNER",
+    "filename": "stops.txt"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_color_contrast",
+   "notice": {
+    "csvRowNumber": 2,
+    "routeColor": "#FFFFFF",
+    "routeId": "R1",
+    "routeTextColor": "#FFFF00"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_color_contrast",
+   "notice": {
+    "csvRowNumber": 3,
+    "routeColor": "#000000",
+    "routeId": "R2",
+    "routeTextColor": "#000080"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 2,
+    "routeId": "R1",
+    "routeLongName": "1 - Main Street Line",
+    "routeShortName": "1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 3,
+    "routeId": "R2",
+    "routeLongName": "B41 (Flatbush Avenue)",
+    "routeShortName": "B41"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 4,
+    "routeId": "R3",
+    "routeLongName": "Green Line Trolley",
+    "routeShortName": "GREEN LINE TROLLEY"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 6,
+    "routeId": "R5",
+    "routeLongName": "M15",
+    "routeShortName": "M15"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_long_name_contains_short_name",
+   "notice": {
+    "csvRowNumber": 8,
+    "routeId": "R7",
+    "routeLongName": "Q Boulevard East",
+    "routeShortName": "Q"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_short_name_too_long",
+   "notice": {
+    "csvRowNumber": 4,
+    "routeId": "R3",
+    "routeShortName": "GREEN LINE TROLLEY"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "route_short_name_too_long",
+   "notice": {
+    "csvRowNumber": 5,
+    "routeId": "R4",
+    "routeShortName": "Airport Express Shuttle"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_route",
+   "notice": {
+    "csvRowNumber": 6,
+    "routeDesc": "M15",
+    "routeId": "R5",
+    "specifiedField": "route_short_name"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_route",
+   "notice": {
+    "csvRowNumber": 8,
+    "routeDesc": "Q BOULEVARD EAST",
+    "routeId": "R7",
+    "specifiedField": "route_long_name"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_name_and_description_for_stop",
+   "notice": {
+    "csvRowNumber": 3,
+    "stopDesc": "Main Street",
+    "stopId": "S1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "same_stop_and_route_url",
+   "notice": {
+    "routeCsvRowNumber": 2,
+    "routeId": "R1",
+    "stopCsvRowNumber": 4,
+    "stopId": "S2",
+    "stopUrl": "https://example.org/r1"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 15,
+    "stopId": "S13",
+    "stopName": "McDONALD AV/CHURCH AV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 16,
+    "stopId": "S14",
+    "stopName": "CHURCH AV"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 17,
+    "stopId": "S15",
+    "stopName": "SEPTA Regional Rail"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 18,
+    "stopId": "S16",
+    "stopName": "SEPTA STATION"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 19,
+    "stopId": "S17",
+    "stopName": "Dekalb Av"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 20,
+    "stopId": "S18",
+    "stopName": "deKALB Market"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "stop_without_stop_time",
+   "notice": {
+    "csvRowNumber": 21,
+    "stopId": "S19",
+    "stopName": "DEKALB PLAZA"
+   },
+   "severity": "WARNING"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 43,
+    "startCsvRowNumber": 41,
+    "tripId": "T16"
+   },
+   "severity": "INFO"
+  },
+  {
+   "code": "unsorted_stop_times",
+   "notice": {
+    "endCsvRowNumber": 75,
+    "startCsvRowNumber": 74,
+    "tripId": "T31"
+   },
+   "severity": "INFO"
+  }
+ ],
+ "oracle": "gtfs-validator 9.0.1 (6bc66da)"
+}

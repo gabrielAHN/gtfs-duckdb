@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type,continuous_pickup,continuous_drop_off
+R1,A,1,Main Street,3,,
+R2,A,2,Flex Area,3,0,1

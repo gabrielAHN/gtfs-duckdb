@@ -1,0 +1,18 @@
+[
+ ["missing_recommended_field", "trips.txt", 2, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 3, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 4, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 5, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["missing_recommended_field", "trips.txt", 6, "update", "trip_headsign", null, "Second Stop", "Use the name of the last stop."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 4, "update", "shape_dist_traveled", "100.0", "250.001", "Spread the distances from 100.0 to 400.0 along the line."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 5, "update", "shape_dist_traveled", "100.0", "250.001", "Spread the distances from 100.0 to 400.0 along the line."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 7, "update", "shape_dist_traveled", "900.0", "650.001", "Spread the distances from 400.0 to 900.0 along the line."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 8, "update", "shape_dist_traveled", "900.0", "775.001", "Spread the distances from 400.0 to 900.0 along the line."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 18, "update", "shape_dist_traveled", "700.5", "701.057", "Spread the distances from 700.5 to 1400.0 along the line."],
+ ["equal_shape_distance_diff_coordinates", "shapes.txt", 19, "update", "shape_dist_traveled", "700.5", "714.605", "Spread the distances from 700.5 to 1400.0 along the line."],
+ ["equal_shape_distance_diff_coordinates_distance_below_threshold", "shapes.txt", 18, "update", "shape_dist_traveled", "700.5", "701.057", "Spread the distances from 700.5 to 1400.0 along the line."],
+ ["equal_shape_distance_diff_coordinates_distance_below_threshold", "shapes.txt", 19, "update", "shape_dist_traveled", "700.5", "714.605", "Spread the distances from 700.5 to 1400.0 along the line."],
+ ["equal_shape_distance_same_coordinates", "shapes.txt", 5, "delete", null, null, null, "Delete the point: row 4 is at the same place and distance."],
+ ["unused_shape", "shapes.txt", 23, "delete", null, null, null, "Delete the point: no trip uses the shape."],
+ ["unused_shape", "shapes.txt", 24, "delete", null, null, null, "Delete the point: no trip uses the shape."]
+]

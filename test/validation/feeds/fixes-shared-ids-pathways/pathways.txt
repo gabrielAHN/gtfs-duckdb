@@ -1,0 +1,5 @@
+pathway_id,from_stop_id,to_stop_id,pathway_mode,is_bidirectional
+W1,E1,P1,1,0
+W2,P1,E1,7,1
+W3,P1,P2,1,1
+W3,P2,P1,2,1
