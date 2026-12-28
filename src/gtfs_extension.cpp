@@ -445,8 +445,8 @@ static void ValidateSqlScan(ClientContext &, TableFunctionInput &input, DataChun
 // DuckDB 2.0 renamed the functions that read and write nested vectors, and each vector knows its own size there. As
 // above, each helper picks what the DuckDB being compiled against provides.
 template <class VECTOR>
-static auto ReadNested(VECTOR &vector, idx_t, RecursiveUnifiedVectorFormat &format,
-                       int) -> decltype(VECTOR::RecursiveToUnifiedFormat(vector, format)) {
+static auto ReadNested(VECTOR &vector, idx_t, RecursiveUnifiedVectorFormat &format, int)
+    -> decltype(VECTOR::RecursiveToUnifiedFormat(vector, format)) {
 	VECTOR::RecursiveToUnifiedFormat(vector, format);
 }
 
