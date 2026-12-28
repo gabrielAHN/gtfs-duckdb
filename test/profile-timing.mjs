@@ -1,5 +1,5 @@
 const TIME_PATH = "/usr/bin/time";
-const DUCKDB_ARGS = ["-bail", "-json", ":memory:"];
+const DUCKDB_ARGS = ["-unsigned", "-bail", "-json", ":memory:"];
 
 export function externalTimerForPlatform(platformName, timerAvailable) {
   if (!timerAvailable) return null;

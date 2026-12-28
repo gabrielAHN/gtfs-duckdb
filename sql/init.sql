@@ -1065,22 +1065,19 @@ CREATE TABLE IF NOT EXISTS RouteShapeLanesTable (
   shape_pt_sequence DOUBLE,
   lat DOUBLE,
   lon DOUBLE,
-  coslat DOUBLE,
-  ux DOUBLE,
-  uy DOUBLE,
   band_index BIGINT,
   band_count BIGINT,
-  shift_s DOUBLE,
   slot_s DOUBLE,
-  plat DOUBLE,
-  plon DOUBLE,
-  nlat DOUBLE,
-  nlon DOUBLE
+  bundle DOUBLE,
+  turn_radius DOUBLE
 );
 
+-- One line per route or trip, and one lane for each where several share a street. gtfs_lay_out_lanes (src/route_lanes.cpp)
+-- does the work; it has to see all routes that are drawn side by side at once. spacing_meters and snap_precision have no
+-- effect any more and are here for existing calls.
 CREATE OR REPLACE MACRO prepare_route_shape_lanes(
   p_route_ids, spacing_meters := 16.0, snap_precision := 4, simplify_meters := 0.5,
-  reach_meters := 18.0, p_kind := 'route'
+  reach_meters := 26.0, p_kind := 'route'
 ) AS TABLE (
   WITH cand AS (
     SELECT CASE WHEN p_kind = 'trip' THEN t.trip_id ELSE t.route_id END AS route_id,
@@ -1104,461 +1101,40 @@ CREATE OR REPLACE MACRO prepare_route_shape_lanes(
            MAX(sl.n) OVER (PARTITION BY c.route_id) AS mx
     FROM cand c JOIN shape_len sl USING (shape_id)
   ),
-  rep AS (
-    SELECT route_id, shape_id, route_type FROM (
+  rep AS MATERIALIZED (
+    SELECT route_id, shape_id,
+           CAST(ROW_NUMBER() OVER (ORDER BY route_type, route_id) AS INTEGER) AS route
+    FROM (
       SELECT *, DENSE_RANK() OVER (PARTITION BY route_id ORDER BY n DESC, tn DESC, shape_id) AS rk
       FROM scored WHERE n >= 0.8 * mx
     ) WHERE rk = 1
   ),
-  simplified AS (
-    SELECT r.route_id, r.shape_id, r.route_type,
-           ST_Simplify(
-             ST_RemoveRepeatedPoints(
-               ST_MakeLine(list(ST_Point(s.shape_pt_lon, s.shape_pt_lat)
-                                ORDER BY s.shape_pt_sequence))
-             ),
-             simplify_meters / 111320.0
-           ) AS geom
+  laid_out AS (
+    SELECT UNNEST(gtfs_lay_out_lanes(
+             list({'route': r.route, 'lon': CAST(s.shape_pt_lon AS DOUBLE), 'lat': CAST(s.shape_pt_lat AS DOUBLE)}
+                  ORDER BY r.route, s.shape_pt_sequence),
+             CAST(reach_meters AS DOUBLE), CAST(simplify_meters AS DOUBLE))) AS v
     FROM rep r
     JOIN shapes s ON s.shape_id = r.shape_id
     WHERE s.shape_pt_lat IS NOT NULL AND s.shape_pt_lon IS NOT NULL
-    GROUP BY r.route_id, r.shape_id, r.route_type
-    HAVING COUNT(*) >= 2
-  ),
-  exploded AS (
-    SELECT route_id, shape_id, route_type,
-           UNNEST(ST_Dump(ST_Points(geom))) AS d
-    FROM simplified
-  ),
-  clean AS (
-    SELECT route_id, route_type, shape_id,
-           d.path[1] AS shape_pt_sequence,
-           ST_Y(d.geom) AS lat, ST_X(d.geom) AS lon
-    FROM exploded
-  ),
-  despiked AS (
-    SELECT route_id, route_type, shape_id, shape_pt_sequence, lat, lon
-    FROM (
-      SELECT *,
-             CASE WHEN plat IS NULL OR nlat IS NULL THEN 0.0 ELSE
-               DEGREES(ATAN2(
-                 ((lon - plon) * cl) * (nlat - lat) - (lat - plat) * ((nlon - lon) * cl),
-                 ((lon - plon) * cl) * ((nlon - lon) * cl) + (lat - plat) * (nlat - lat)))
-             END AS leg_turn,
-             CASE WHEN plat IS NULL THEN 1e9 ELSE
-               SQRT(POWER((lon - plon) * cl * 111320.0, 2) + POWER((lat - plat) * 111320.0, 2))
-             END AS leg_in_m,
-             CASE WHEN nlat IS NULL THEN 1e9 ELSE
-               SQRT(POWER((nlon - lon) * cl * 111320.0, 2) + POWER((nlat - lat) * 111320.0, 2))
-             END AS leg_out_m
-      FROM (
-        SELECT *, COS(RADIANS(lat)) AS cl,
-               LAG(lat)  OVER w AS plat, LAG(lon)  OVER w AS plon,
-               LEAD(lat) OVER w AS nlat, LEAD(lon) OVER w AS nlon
-        FROM clean
-        WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence)
-      )
-    )
-    WHERE NOT (ABS(leg_turn) >= 150.0 AND LEAST(leg_in_m, leg_out_m) <= 15.0)
-  ),
-  denoised AS MATERIALIZED (
-    SELECT route_id, route_type, shape_id, shape_pt_sequence,
-           CASE WHEN dev_m < 1.5 THEN alat ELSE lat END AS lat,
-           CASE WHEN dev_m < 1.5 THEN alon ELSE lon END AS lon
-    FROM (
-      SELECT *,
-             SQRT(POWER((alon - lon) * COS(RADIANS(lat)), 2) + POWER(alat - lat, 2)) * 111320.0 AS dev_m
-      FROM (
-        SELECT route_id, route_type, shape_id, shape_pt_sequence, lat, lon,
-               AVG(lat) OVER w AS alat, AVG(lon) OVER w AS alon
-        FROM despiked
-        WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                     ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
-      )
-    )
-  ),
-  seg AS MATERIALIZED (
-    SELECT route_id, route_type, shape_id,
-           CAST(shape_pt_sequence AS DOUBLE) AS shape_pt_sequence, lat, lon,
-           LEAD(lat) OVER w AS nlat, LEAD(lon) OVER w AS nlon
-    FROM denoised WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence)
-  ),
-  dense AS (
-    SELECT d.route_id, d.route_type, d.shape_id,
-           d.shape_pt_sequence + CAST(g.j AS DOUBLE) / d.k AS shape_pt_sequence,
-           d.lat + (d.nlat - d.lat) * (CAST(g.j AS DOUBLE) / d.k) AS lat,
-           d.lon + (d.nlon - d.lon) * (CAST(g.j AS DOUBLE) / d.k) AS lon
-    FROM (
-      SELECT *, GREATEST(1, LEAST(120, CAST(CEIL(
-               SQRT(POWER((nlon - lon) * COS(RADIANS(lat)) * 111320.0, 2)
-                  + POWER((nlat - lat) * 111320.0, 2)) / 20.0) AS INTEGER))) AS k
-      FROM seg WHERE nlat IS NOT NULL
-    ) d
-    JOIN (SELECT UNNEST(range(0, 120)) AS j) g ON g.j < d.k
-    UNION ALL
-    SELECT route_id, route_type, shape_id, shape_pt_sequence, lat, lon
-    FROM seg WHERE nlat IS NULL
-  ),
-  neigh AS (
-    SELECT *, LEAD(lat) OVER w AS nlat, LEAD(lon) OVER w AS nlon,
-              LAG(lat)  OVER w AS plat, LAG(lon)  OVER w AS plon
-    FROM dense WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence)
-  ),
-  dir AS (
-    SELECT *, COS(RADIANS(lat)) AS coslat,
-           (COALESCE(nlon, lon) - COALESCE(plon, lon)) * COS(RADIANS(lat)) AS de,
-           (COALESCE(nlat, lat) - COALESCE(plat, lat)) AS dn
-    FROM neigh
-  ),
-  vtx AS MATERIALIZED (
-    SELECT DENSE_RANK() OVER (ORDER BY route_id, shape_id) AS rid,
-           route_id, shape_id, shape_pt_sequence, lat, lon, coslat,
-           ROW_NUMBER() OVER (PARTITION BY route_id, shape_id
-                              ORDER BY shape_pt_sequence) AS vidx,
-           CASE WHEN SQRT(de*de + dn*dn) > 0 THEN de / SQRT(de*de + dn*dn) ELSE 0.0 END AS ux,
-           CASE WHEN SQRT(de*de + dn*dn) > 0 THEN dn / SQRT(de*de + dn*dn) ELSE 0.0 END AS uy,
-           CAST(FLOOR(lat / (reach_meters / 111320.0)) AS BIGINT) * 4194304
-             + CAST(FLOOR((lon * coslat) / (reach_meters / 111320.0)) AS BIGINT) AS cell
-    FROM dir
-  ),
-  nbr AS (
-    SELECT a.rid, a.vidx, b.rid AS nrid, b.vidx AS nvidx,
-           CASE WHEN -a.uy + 0.37 * a.ux > 0 THEN 1.0 ELSE -1.0 END AS cx,
-           ((b.lon - a.lon) * a.coslat * 111320.0) * a.ux + ((b.lat - a.lat) * 111320.0) * a.uy AS along,
-           -((b.lon - a.lon) * a.coslat * 111320.0) * a.uy + ((b.lat - a.lat) * 111320.0) * a.ux AS perp,
-           a.ux * b.ux + a.uy * b.uy AS hdg
-    FROM (SELECT v.rid, v.vidx, v.lat, v.lon, v.coslat, v.ux, v.uy,
-                 v.cell + o.dy * 4194304 + o.dx AS pcell
-          FROM vtx v
-          CROSS JOIN (SELECT UNNEST([-1, 0, 1]) AS dy) oy
-          CROSS JOIN (SELECT UNNEST([-1, 0, 1]) AS dx) ox
-          CROSS JOIN LATERAL (SELECT ox.dx AS dx, oy.dy AS dy) o) a
-    JOIN vtx b
-      ON b.cell = a.pcell
-     AND b.rid <> a.rid
-     AND ABS(a.ux * b.ux + a.uy * b.uy) >= 0.82
-     AND ABS(-((b.lon - a.lon) * a.coslat * 111320.0) * a.uy + ((b.lat - a.lat) * 111320.0) * a.ux) <= reach_meters
-     AND ABS(((b.lon - a.lon) * a.coslat * 111320.0) * a.ux + ((b.lat - a.lat) * 111320.0) * a.uy) <= 50.0
-  ),
-  strands AS (
-    SELECT rid, vidx, nrid,
-           arg_min(nvidx, ABS(along)) AS nvidx,
-           arg_min(perp, ABS(along)) AS perp,
-           arg_min(hdg, ABS(along)) AS hdg,
-           arg_min(cx, ABS(along)) AS cx
-    FROM nbr
-    GROUP BY rid, vidx, nrid
-  ),
-  strands_s AS MATERIALIZED (
-    SELECT rid, vidx, nrid, nvidx, perp, hdg, cx,
-           AVG(perp) OVER (PARTITION BY rid, nrid ORDER BY vidx
-                           ROWS BETWEEN 15 PRECEDING AND 15 FOLLOWING) AS perp_s,
-           vidx - ROW_NUMBER() OVER (PARTITION BY rid, nrid ORDER BY vidx) AS run_id
-    FROM strands
-  ),
-  pair_med AS (
-    SELECT rid, nrid, run_id, MEDIAN(perp_s) AS med_perp
-    FROM strands_s
-    GROUP BY rid, nrid, run_id
-  ),
-  all_strands AS MATERIALIZED (
-    SELECT rid, vidx, rid AS nrid, vidx AS nvidx, 0.0 AS perp, 0.0 AS perp_s, 1.0 AS hdg,
-           CASE WHEN -uy + 0.37 * ux > 0 THEN 1.0 ELSE -1.0 END AS cx,
-           CAST(NULL AS BIGINT) AS run_id
-    FROM vtx
-    UNION ALL
-    SELECT rid, vidx, nrid, nvidx, perp, perp_s, hdg, cx, run_id FROM strands_s
-  ),
-  anchor AS (
-    SELECT rid, vidx,
-           arg_min(CASE WHEN hdg >= 0 THEN 1.0 ELSE -1.0 END, nrid) AS sgn
-    FROM all_strands
-    GROUP BY rid, vidx
-  ),
-  bundle0 AS MATERIALIZED (
-    SELECT s.rid, s.vidx,
-           CAST(COUNT(*) AS INTEGER) AS band_count,
-           CAST(COUNT(*) FILTER (WHERE s.nrid <> s.rid AND
-                (COALESCE(p.med_perp, s.perp_s) * k.sgn < -8.0
-                 OR (ABS(COALESCE(p.med_perp, s.perp_s)) <= 8.0
-                     AND s.nrid < s.rid)))
-                AS INTEGER) AS band_index,
-           MAX(k.sgn) AS sgn,
-           median(s.perp_s) AS shift_raw
-    FROM all_strands s
-    JOIN anchor k USING (rid, vidx)
-    LEFT JOIN pair_med p
-      ON p.rid = s.rid AND p.nrid = s.nrid AND p.run_id = s.run_id
-    GROUP BY s.rid, s.vidx
-  ),
-  ranked AS (
-    SELECT s.rid, s.vidx,
-           CAST(COUNT(*) FILTER (WHERE
-             (CASE WHEN n.sgn * (CASE WHEN s.hdg >= 0 THEN 1.0 ELSE -1.0 END) = r.sgn
-                   THEN n.band_index ELSE n.band_count - 1 - n.band_index END) < r.band_index
-             OR ((CASE WHEN n.sgn * (CASE WHEN s.hdg >= 0 THEN 1.0 ELSE -1.0 END) = r.sgn
-                        THEN n.band_index ELSE n.band_count - 1 - n.band_index END) = r.band_index
-                 AND s.nrid < s.rid)) AS INTEGER) AS lane
-    FROM all_strands s
-    JOIN bundle0 r ON r.rid = s.rid AND r.vidx = s.vidx
-    JOIN bundle0 n ON n.rid = s.nrid AND n.vidx = s.nvidx
-    WHERE s.nrid <> s.rid
-    GROUP BY s.rid, s.vidx
-  ),
-  bundle AS (
-    SELECT b.rid, b.vidx, b.band_count,
-           COALESCE(k.lane, 0) AS band_index, b.sgn, b.shift_raw
-    FROM bundle0 b
-    LEFT JOIN ranked k USING (rid, vidx)
-  ),
-  laterals AS (
-    SELECT v.route_id, v.shape_id, v.shape_pt_sequence, v.lat, v.lon, v.coslat, v.ux, v.uy,
-           b.band_index, b.band_count,
-           AVG(b.shift_raw) OVER wsm AS shift_s,
-           AVG((b.band_index - (b.band_count - 1) / 2.0) * b.sgn) OVER wsm AS slot_s,
-           LAG(v.lat)  OVER w AS plat, LAG(v.lon)  OVER w AS plon,
-           LEAD(v.lat) OVER w AS nlat, LEAD(v.lon) OVER w AS nlon
-    FROM vtx v
-    JOIN bundle b USING (rid, vidx)
-    WINDOW w AS (PARTITION BY v.rid ORDER BY v.vidx),
-           wsm AS (PARTITION BY v.rid ORDER BY v.vidx
-                   ROWS BETWEEN 5 PRECEDING AND 5 FOLLOWING)
   )
-  SELECT * FROM laterals
+  SELECT r.route_id, r.shape_id, CAST(l.v.vertex AS DOUBLE) AS shape_pt_sequence,
+         l.v.lat AS lat, l.v.lon AS lon,
+         CAST(l.v.band_index AS BIGINT) AS band_index, CAST(l.v.band_count AS BIGINT) AS band_count,
+         l.v.slot AS slot_s, l.v.bundle AS bundle, l.v.turn_radius AS turn_radius
+  FROM laid_out l
+  JOIN rep r ON r.route = l.v.route
 );
 
 CREATE OR REPLACE MACRO finish_route_shape_bands(p_route_ids) AS TABLE (
-  WITH laterals AS MATERIALIZED (
-    SELECT * FROM RouteShapeLanesTable
-    WHERE route_id IN (SELECT unnest(p_route_ids))
-  ),
-  radius AS (
-    SELECT *,
-      CASE WHEN plat IS NULL OR nlat IS NULL THEN 1e9 ELSE
-        ( SQRT(POWER((lon - plon) * coslat * 111320.0, 2) + POWER((lat - plat) * 111320.0, 2))
-        * SQRT(POWER((nlon - lon) * coslat * 111320.0, 2) + POWER((nlat - lat) * 111320.0, 2))
-        * SQRT(POWER((nlon - plon) * coslat * 111320.0, 2) + POWER((nlat - plat) * 111320.0, 2)) )
-        / GREATEST(2.0 * ABS( ((lon - plon) * coslat * 111320.0) * ((nlat - plat) * 111320.0)
-                             - ((lat - plat) * 111320.0) * ((nlon - plon) * coslat * 111320.0) ), 1e-6)
-      END AS turn_r,
-      DEGREES(ATAN2(ux * LEAD(uy) OVER wd - uy * LEAD(ux) OVER wd,
-                    ux * LEAD(ux) OVER wd + uy * LEAD(uy) OVER wd)) AS dh,
-      CASE WHEN nlat IS NULL THEN 0.0 ELSE
-        SQRT(POWER((nlon - lon) * coslat * 111320.0, 2) + POWER((nlat - lat) * 111320.0, 2))
-      END AS seg_m
-    FROM laterals
-    WINDOW wd AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence)
-  ),
-  radius_w AS MATERIALIZED (
-    SELECT *,
-      MIN(turn_r) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                        ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING) AS turn_rw,
-      SUM(seg_m) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                       ROWS UNBOUNDED PRECEDING) AS cum_m,
-      SUM(seg_m) OVER (PARTITION BY route_id, shape_id) AS total_m,
-      CASE WHEN ABS(COALESCE(dh, 0.0)) >= 150.0 THEN 0.0 ELSE COALESCE(dh, 0.0) END AS dh_s
-    FROM radius
-  ),
-  gridv AS (
-    SELECT route_id, shape_id, shape_pt_sequence, lat, lon, coslat, cum_m,
-           CAST(FLOOR(lat * 111320.0 / 30.0) AS BIGINT) AS gy,
-           CAST(FLOOR(lon * coslat * 111320.0 / 30.0) AS BIGINT) AS gx
-    FROM radius_w
-  ),
-  probe AS (
-    SELECT g.*, g.gx + o.dx AS px, g.gy + o.dy AS py
-    FROM gridv g
-    CROSS JOIN (SELECT UNNEST([-1, 0, 1]) AS dx) ox
-    CROSS JOIN (SELECT UNNEST([-1, 0, 1]) AS dy) oy
-    CROSS JOIN LATERAL (SELECT ox.dx AS dx, oy.dy AS dy) o
-  ),
-  closure AS (
-    SELECT a.route_id, a.shape_id, a.shape_pt_sequence, MAX(b.cum_m) AS loop_to
-    FROM probe a
-    JOIN gridv b
-      ON b.route_id = a.route_id AND b.shape_id = a.shape_id
-     AND b.gx = a.px AND b.gy = a.py
-    WHERE b.cum_m - a.cum_m BETWEEN 80.0 AND 700.0
-      AND SQRT(POWER((b.lon - a.lon) * a.coslat * 111320.0, 2)
-             + POWER((b.lat - a.lat) * 111320.0, 2)) <= 30.0
-    GROUP BY 1, 2, 3
-  ),
-  radius_t AS (
-    SELECT *,
-      SUM(CASE WHEN cum_m <= 300.0 THEN dh_s END) OVER (PARTITION BY route_id, shape_id) AS turn_start,
-      SUM(CASE WHEN total_m - cum_m <= 300.0 THEN dh_s END) OVER (PARTITION BY route_id, shape_id) AS turn_end,
-      SUM(CASE WHEN total_m - cum_m <= 300.0 THEN ABS(dh_s) ELSE 0.0 END)
-        OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-              ROWS UNBOUNDED PRECEDING) AS bend_end,
-      SUM(CASE WHEN cum_m <= 300.0 THEN ABS(dh_s) ELSE 0.0 END)
-        OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence DESC
-              ROWS UNBOUNDED PRECEDING) AS bend_start,
-      SUM(dh_s) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                      ROWS BETWEEN 10 PRECEDING AND 1 PRECEDING) AS turn_prev,
-      SUM(dh_s) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                      ROWS BETWEEN CURRENT ROW AND 9 FOLLOWING) AS turn_next,
-      SUM(dh_s) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                      ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING) AS turn_hairpin,
-      MAX(c.loop_to) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                           ROWS UNBOUNDED PRECEDING) AS loop_end
-    FROM radius_w r
-    LEFT JOIN closure c USING (route_id, shape_id, shape_pt_sequence)
-  ),
-  flagged AS (
-    SELECT *,
-           CASE WHEN (cum_m <= 300.0 AND ABS(COALESCE(turn_start, 0.0)) >= 120.0
-                      AND bend_start >= 45.0)
-                  OR (total_m - cum_m <= 300.0 AND ABS(COALESCE(turn_end, 0.0)) >= 120.0
-                      AND bend_end >= 45.0)
-                  OR (SIGN(COALESCE(turn_prev, 0.0)) = SIGN(COALESCE(turn_next, 0.0))
-                      AND ABS(COALESCE(turn_prev, 0.0)) >= 80.0
-                      AND ABS(COALESCE(turn_next, 0.0)) >= 80.0
-                      AND ABS(COALESCE(turn_prev, 0.0) + COALESCE(turn_next, 0.0)) >= 240.0)
-                  OR ABS(COALESCE(turn_hairpin, 0.0)) >= 135.0
-                  OR (loop_end IS NOT NULL AND cum_m <= loop_end)
-                THEN 1 ELSE 0 END AS merge_here
-    FROM radius_t
-  ),
-  tapered AS (
-    SELECT *,
-           MAX(merge_here) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                                 ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS near1,
-           MAX(merge_here) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                                 ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING) AS near2,
-           MAX(merge_here) OVER (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence
-                                 ROWS BETWEEN 3 PRECEDING AND 3 FOLLOWING) AS near3
-    FROM flagged
-  ),
-  offc AS MATERIALIZED (
-    SELECT route_id, shape_id,
-           ROW_NUMBER() OVER w AS ord,
-           COUNT(*) OVER (PARTITION BY route_id, shape_id) AS npts,
-           lat + (ux * GREATEST(-0.8 * turn_r, LEAST(0.8 * turn_r, shift_s)))
-                 / 111320.0
-             AS y,
-           lon + (-uy * GREATEST(-0.8 * turn_r, LEAST(0.8 * turn_r, shift_s)))
-                 / (111320.0 * GREATEST(coslat, 1e-6))
-             AS x,
-           band_index, band_count, slot_s,
-           CASE WHEN merge_here = 1 THEN 12.0
-                WHEN near1 = 1 THEN 28.0
-                WHEN near2 = 1 THEN 44.0
-                WHEN near3 = 1 THEN 56.0
-                ELSE 5000.0 END AS turn_rw
-    FROM tapered
-    WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY shape_pt_sequence)
-  ),
-  simp AS (
-    SELECT route_id, shape_id,
-           UNNEST(ST_Dump(ST_Points(ST_Simplify(
-             ST_MakeLine(list(ST_Point(x, y) ORDER BY ord)), 1.0 / 111320.0)))) AS d
-    FROM offc
-    GROUP BY route_id, shape_id
-  ),
-  fin1 AS (
-    SELECT o.route_id, o.shape_id, o.ord, o.x, o.y,
-           o.band_index, o.band_count, o.slot_s, o.turn_rw
-    FROM (
-      SELECT *, LAG(slot_s) OVER w AS pslot, LEAD(slot_s) OVER w AS nslot,
-             LAG(turn_rw) OVER w AS pturn, LEAD(turn_rw) OVER w AS nturn
-      FROM offc
-      WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY ord)
-    ) o
-    WHERE EXISTS (SELECT 1 FROM (SELECT route_id, shape_id, ST_X(d.geom) AS x, ST_Y(d.geom) AS y FROM simp) k
-                  WHERE k.route_id = o.route_id AND k.shape_id = o.shape_id AND k.x = o.x AND k.y = o.y)
-       OR ABS(o.slot_s - COALESCE(o.pslot, o.slot_s)) > 0.02
-       OR ABS(o.slot_s - COALESCE(o.nslot, o.slot_s)) > 0.02
-       OR o.turn_rw <> COALESCE(o.pturn, o.turn_rw)
-       OR o.turn_rw <> COALESCE(o.nturn, o.turn_rw)
-       OR o.ord % 10 = 1
-  ),
-  fin1d AS MATERIALIZED (
-    SELECT route_id, shape_id, ord, x, y,
-           band_index, band_count, slot_s, turn_rw
-    FROM (
-      SELECT *,
-        ((x - LAG(x) OVER w) * COS(RADIANS(y)) * 111320.0) AS ix,
-        ((y - LAG(y) OVER w) * 111320.0) AS iy,
-        ((LEAD(x) OVER w - x) * COS(RADIANS(y)) * 111320.0) AS ox,
-        ((LEAD(y) OVER w - y) * 111320.0) AS oy
-      FROM (
-        SELECT * FROM (
-          SELECT *, LAG(x) OVER w AS dx0, LAG(y) OVER w AS dy0
-          FROM fin1 WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY ord)
-        )
-        WHERE dx0 IS NULL
-           OR SQRT(POWER((x - dx0) * COS(RADIANS(y)) * 111320.0, 2)
-                 + POWER((y - dy0) * 111320.0, 2)) >= 0.5
-      ) WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY ord)
-    )
-    WHERE ix IS NULL OR ox IS NULL
-       OR LEAST(SQRT(ix*ix + iy*iy), SQRT(ox*ox + oy*oy)) >= 6.0
-       OR (ix*ox + iy*oy) >= -0.866 * SQRT(ix*ix + iy*iy) * SQRT(ox*ox + oy*oy)
-  ),
-  ck1 AS MATERIALIZED (
-    SELECT route_id, shape_id, band_index, band_count, slot_s, turn_rw, x, y,
-           ROW_NUMBER() OVER w AS ord,
-           LEAD(x) OVER w AS nx, LEAD(y) OVER w AS ny,
-           COUNT(*) OVER (PARTITION BY route_id, shape_id) AS n
-    FROM fin1d WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY ord)
-  ),
-  ck1p AS (
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) AS ord, x, y,
-           band_index, band_count, slot_s, turn_rw
-    FROM ck1 WHERE ord = 1
-    UNION ALL
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) + g.j * 0.5,
-           x + (nx - x) * CASE WHEN g.j = 1 THEN qf ELSE 1.0 - qf END,
-           y + (ny - y) * CASE WHEN g.j = 1 THEN qf ELSE 1.0 - qf END,
-           band_index, band_count, slot_s, turn_rw
-    FROM (SELECT *, CASE WHEN d > 32.0 THEN 8.0 / d ELSE 0.25 END AS qf
-          FROM (SELECT *, SQRT(POWER((nx - x) * COS(RADIANS(y)) * 111320.0, 2)
-                                 + POWER((ny - y) * 111320.0, 2)) AS d
-                FROM ck1 WHERE nx IS NOT NULL)) s
-    JOIN (SELECT UNNEST(range(1, 3)) AS j) g ON TRUE
-    UNION ALL
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) + 1.0, x, y,
-           band_index, band_count, slot_s, turn_rw
-    FROM ck1 WHERE ord = n
-  ),
-  ck2 AS MATERIALIZED (
-    SELECT route_id, shape_id, band_index, band_count, slot_s, turn_rw, x, y,
-           ROW_NUMBER() OVER w AS ord,
-           LEAD(x) OVER w AS nx, LEAD(y) OVER w AS ny,
-           COUNT(*) OVER (PARTITION BY route_id, shape_id) AS n
-    FROM ck1p WINDOW w AS (PARTITION BY route_id, shape_id ORDER BY ord)
-  ),
-  ck2p AS (
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) AS ord, x, y,
-           band_index, band_count, slot_s, turn_rw
-    FROM ck2 WHERE ord = 1
-    UNION ALL
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) + g.j * 0.5,
-           x + (nx - x) * CASE WHEN g.j = 1 THEN qf ELSE 1.0 - qf END,
-           y + (ny - y) * CASE WHEN g.j = 1 THEN qf ELSE 1.0 - qf END,
-           band_index, band_count, slot_s, turn_rw
-    FROM (SELECT *, CASE WHEN d > 32.0 THEN 8.0 / d ELSE 0.25 END AS qf
-          FROM (SELECT *, SQRT(POWER((nx - x) * COS(RADIANS(y)) * 111320.0, 2)
-                                 + POWER((ny - y) * 111320.0, 2)) AS d
-                FROM ck2 WHERE nx IS NOT NULL)) s
-    JOIN (SELECT UNNEST(range(1, 3)) AS j) g ON TRUE
-    UNION ALL
-    SELECT route_id, shape_id, CAST(ord * 2 AS DOUBLE) + 1.0, x, y,
-           band_index, band_count, slot_s, turn_rw
-    FROM ck2 WHERE ord = n
-  ),
-  smoothed AS (
-    SELECT route_id, shape_id, ord AS shape_pt_sequence,
-           y AS shape_pt_lat, x AS shape_pt_lon,
-           band_index, band_count, slot_s, turn_rw
-    FROM ck2p
-  )
-  SELECT sm.route_id, rv.route_name, rv.route_color_hex, rv.route_text_color_hex, sm.shape_id,
-         sm.shape_pt_sequence, sm.shape_pt_lat, sm.shape_pt_lon,
-         CAST(sm.band_index AS SMALLINT) AS band_index, CAST(sm.band_count AS SMALLINT) AS band_count,
-         CAST(sm.slot_s AS FLOAT) AS slot, CAST(sm.turn_rw AS FLOAT) AS turn_radius
-  FROM smoothed sm
-  LEFT JOIN RoutesView rv ON rv.route_id = sm.route_id
+  SELECT l.route_id, rv.route_name, rv.route_color_hex, rv.route_text_color_hex, l.shape_id,
+         l.shape_pt_sequence, l.lat AS shape_pt_lat, l.lon AS shape_pt_lon,
+         CAST(l.band_index AS SMALLINT) AS band_index, CAST(l.band_count AS SMALLINT) AS band_count,
+         CAST(l.slot_s AS FLOAT) AS slot, CAST(l.turn_radius AS FLOAT) AS turn_radius,
+         CAST(l.bundle AS FLOAT) AS bundle
+  FROM RouteShapeLanesTable l
+  LEFT JOIN RoutesView rv ON rv.route_id = l.route_id
+  WHERE l.route_id IN (SELECT unnest(p_route_ids))
 );
 
 CREATE OR REPLACE MACRO prepare_route_shape_lanes_rail() AS TABLE (
@@ -1568,8 +1144,7 @@ CREATE OR REPLACE MACRO prepare_route_shape_lanes_rail() AS TABLE (
         OR route_type BETWEEN 100 AND 199
         OR route_type BETWEEN 400 AND 405
         OR route_type BETWEEN 900 AND 906),
-    spacing_meters := 16.0, snap_precision := 4, simplify_meters := 0.5,
-    reach_meters := 20.0)
+    simplify_meters := 0.5, reach_meters := 26.0)
 );
 CREATE OR REPLACE MACRO prepare_route_shape_lanes_bus() AS TABLE (
   SELECT * FROM prepare_route_shape_lanes(
@@ -1578,8 +1153,7 @@ CREATE OR REPLACE MACRO prepare_route_shape_lanes_bus() AS TABLE (
         OR route_type BETWEEN 200 AND 299
         OR route_type BETWEEN 700 AND 799
         OR route_type = 800),
-    spacing_meters := 7.0, snap_precision := 4, simplify_meters := 4.0,
-    reach_meters := 20.0)
+    simplify_meters := 4.0, reach_meters := 26.0)
 );
 CREATE OR REPLACE MACRO prepare_route_shape_lanes_other() AS TABLE (
   SELECT * FROM prepare_route_shape_lanes(
@@ -1591,8 +1165,7 @@ CREATE OR REPLACE MACRO prepare_route_shape_lanes_other() AS TABLE (
         OR route_type BETWEEN 700 AND 799
         OR route_type = 800
         OR route_type BETWEEN 900 AND 906)),
-    spacing_meters := 12.0, snap_precision := 4, simplify_meters := 2.0,
-    reach_meters := 18.0)
+    simplify_meters := 2.0, reach_meters := 26.0)
 );
 
 CREATE TABLE IF NOT EXISTS RouteShapeBandsTable (
@@ -1607,7 +1180,8 @@ CREATE TABLE IF NOT EXISTS RouteShapeBandsTable (
   band_index SMALLINT,
   band_count SMALLINT,
   slot FLOAT,
-  turn_radius FLOAT
+  turn_radius FLOAT,
+  bundle FLOAT
 );
 
 CREATE OR REPLACE MACRO refresh_route_shape_bands() AS TABLE (

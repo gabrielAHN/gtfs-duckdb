@@ -1,5 +1,5 @@
-"""Native DuckDB corridor regressions. Run: python3 -m unittest discover -s packages/duckdb-extension/tests -v
-Requires the duckdb CLI and its installed spatial extension (no Python dependencies).
+"""Native DuckDB corridor regressions. Run: python3 -m unittest discover -s test -p 'test_corridor_lanes.py' -v
+Requires the duckdb CLI (DUCKDB_BIN) and the built extension (GTFS_EXTENSION), no Python dependencies.
 """
 
 import json
@@ -23,12 +23,10 @@ def query(points, select, spacing=16):
     for route, coordinates in points.items():
         for i, (x, y) in enumerate(coordinates):
             rows.append(f"('{route}','{route}',{i},{y / 111320.0},{x / 111320.0})")
-    cache = os.environ.get("GTFS_DEPENDENCY_CACHE")
-    config = "SET extension_directories=['" + cache.replace("'", "''") + "'];" if cache else ""
+    extension = str(pathlib.Path(os.environ['GTFS_EXTENSION']).resolve()).replace("'", "''")
     setup = (
-        config
-        + f"SET home_directory='{pathlib.Path.home()}'; "
-        + """LOAD spatial;
+        f"LOAD '{extension}';"
+        + """
 CREATE TABLE input(route_id VARCHAR, shape_id VARCHAR, shape_pt_sequence DOUBLE, shape_pt_lat DOUBLE, shape_pt_lon DOUBLE);
 INSERT INTO input VALUES """
         + ','.join(rows)
@@ -40,7 +38,7 @@ CREATE VIEW RoutesView AS SELECT DISTINCT route_id, 3 AS route_type, route_id AS
     )
     ids = '[' + ','.join("'" + r + "'" for r in points) + ']'
     result = subprocess.run(
-        [os.environ.get('DUCKDB_BIN', 'duckdb'), '-json', ':memory:'],
+        [os.environ.get('DUCKDB_BIN', 'duckdb'), '-unsigned', '-json', ':memory:'],
         input=setup
         + sql
         + f'\nINSERT INTO RouteShapeLanesTable SELECT * FROM prepare_route_shape_lanes({ids}, simplify_meters := 0.0);\n'

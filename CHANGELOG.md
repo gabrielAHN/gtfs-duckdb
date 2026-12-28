@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+Lays out the lines of routes that share a street anew: evenly spaced, in one order along the whole street, and turning corners together.
+
+- `prepare_route_shape_lanes` and its `_rail`, `_bus` and `_other` forms lay out all routes of a group at once with a new function, `gtfs_lay_out_lanes`. Routes on one street now share exactly one line (before, each had its own, up to a few meters off), both directions of a wide avenue are one street, and lanes are ordered by where the routes turn off, so lines cross only where they have to.
+- The lines have far fewer vertices: 16,000 instead of 143,000 for the bus and rail routes of Chicago's CTA. A corner is two vertices at one place, the lane before it and the lane after it. A narrow step to the side becomes a gentle slope.
+- `RouteShapeBandsTable` and `finish_route_shape_bands` have a new last column, `bundle`. `RouteShapeLanesTable` has `bundle` and `turn_radius` instead of eight columns of intermediate results. `PRAGMA gtfs_prepare_route_cache` gives tables of an older version these columns, and `PRAGMA gtfs_route_cache_version` changes, so that cached lines are laid out again. A GTFS Viz from before these columns reads the old ones when it compares trips, and draws straight lines between stops there until it is updated.
+- `reach_meters`, how far apart two lines can be and still be one street, is 26 meters (18 or 20 before).
+- Points at 0, 0 are left out, as is a single one more than 500 km off a line that goes on where it was. A route that crosses the 180th meridian stays in one piece.
+- Limits that no city reaches keep time and memory in check. A route longer than 5,000 km gets no lanes, nor do the longest ones if all routes together are longer than 40,000 km. On the busiest streets of a feed with more than ten times as many shared lanes as Paris, the lanes are in the order of the routes from one side to the other, not by where they turn off.
+- These macros no longer need the `spatial` extension. `spacing_meters` and `snap_precision` still exist and have no effect.
+
 ## 1.1.0
 
 Adds GTFS validation: `PRAGMA gtfs_validate` checks the files `gtfs_import` reads with the MobilityData GTFS validator's rules (9.0.1). `LOAD` registers 312 functions (96 in 1.0.2).

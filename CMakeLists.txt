@@ -54,10 +54,22 @@ foreach(
   file(READ "${CMAKE_CURRENT_SOURCE_DIR}/sql/${SECTION}.sql"
        GTFS_${SECTION_UPPER}_SQL)
 endforeach()
-string(SHA256 GTFS_ROUTE_CACHE_VERSION "${GTFS_INIT_SQL}")
+# Cached route lines are built again when the SQL or the code that lays them out
+# changes.
+set(GTFS_ROUTE_LANES "")
+foreach(LANES_FILE src/route_lanes.cpp src/include/route_lanes.hpp)
+  set_property(
+    DIRECTORY
+    APPEND
+    PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/${LANES_FILE}")
+  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${LANES_FILE}" LANES_HASH)
+  string(APPEND GTFS_ROUTE_LANES "${LANES_HASH}")
+endforeach()
+string(SHA256 GTFS_ROUTE_CACHE_VERSION "${GTFS_INIT_SQL}${GTFS_ROUTE_LANES}")
 configure_file(src/include/gtfs_sql.hpp.in generated/gtfs_sql.hpp @ONLY)
 include_directories(src/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(EXTENSION_SOURCES src/gtfs_extension.cpp)
+set(EXTENSION_SOURCES src/gtfs_extension.cpp src/route_lanes.cpp)
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 install(
