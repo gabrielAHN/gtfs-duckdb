@@ -257,6 +257,13 @@ by where the routes turn off, so lines cross only where they have to. These macr
 write to tables, so run them with `gtfs-tools route-bands` or in a writable DuckDB
 session.
 
+A route has a line along its main shape, which is the one with the most points.
+Where another of its shapes is more than 50 m from the lines the route has so far,
+for 300 m or more, it has another line there, for a branch or for the street of the
+other direction. That line starts up to 200 m before the place where it leaves the
+others, on top of them and in the same lane, so that there is no gap. The shapes
+with the most trips come first.
+
 The two-phase pipeline stages into `RouteShapeLanesTable` (the lines and their
 lanes) and finishes into `RouteShapeBandsTable` (the same with the name and colors
 of each route, which the dashboard reads). `PRAGMA gtfs_prepare_route_cache`
@@ -279,7 +286,7 @@ Returns the vertices of each line in order:
 
 | Column | Meaning |
 | --- | --- |
-| `route_id`, `shape_id`, `shape_pt_sequence` | The route (or trip), the shape it is drawn from and the number of the vertex. |
+| `route_id`, `shape_id`, `shape_pt_sequence` | The route (or trip), the shape the line is drawn from and the number of the vertex. If a shape has more than one line, the others have `#2`, `#3` and so on after its id. |
 | `lat`, `lon` | A point on the line the routes share, in the middle of the street. |
 | `band_index`, `band_count` | The number of the lane, from 0 on the right of the route, and how many routes run here. |
 | `slot_s` | Lanes from the middle of the street, above 0 on the left of the route. It changes gradually where routes join or leave. |
@@ -312,8 +319,9 @@ Returns: `RouteShapeBandsTable` columns.
 ### gtfs_lay_out_lanes(points, reach_meters, simplify_meters)
 
 The function behind `prepare_route_shape_lanes`, for points that are not in a GTFS
-dataset. `points` is a list of `{'route': INTEGER, 'lon': DOUBLE, 'lat': DOUBLE}`
-with the points of one route after those of another, each in the order of its line.
+dataset. `points` is a list of
+`{'route': INTEGER, 'shape': INTEGER, 'lon': DOUBLE, 'lat': DOUBLE}` with the points
+of each shape in order. The first shape of a route is its main one.
 `reach_meters` is how far apart two lines can be and still be one street
 (26 above), and `simplify_meters` how much detail to leave out. `reach_meters`
 must be above 0, `simplify_meters` 0 or more, and both at most 1000.
@@ -321,14 +329,16 @@ must be above 0, `simplify_meters` 0 or more, and both at most 1000.
 ```sql
 SELECT unnest(
   gtfs_lay_out_lanes(
-    [{'route': 1, 'lon': 0.0, 'lat': 0.0}, {'route': 1, 'lon': 0.0, 'lat': 0.01}],
+    [{'route': 1, 'shape': 1, 'lon': 0.0, 'lat': 0.0},
+     {'route': 1, 'shape': 1, 'lon': 0.0, 'lat': 0.01}],
     26.0, 4.0),
   recursive := true);
 ```
 
-Returns a list of `route`, `vertex`, `lon`, `lat`, `slot`, `bundle`,
-`turn_radius`, `band_index` and `band_count`. A route has no rows if all of its
-points are at one place. These points are left out:
+Returns a list of `route`, `shape`, `part`, `vertex`, `lon`, `lat`, `slot`,
+`bundle`, `turn_radius`, `band_index` and `band_count`. `part` is 1 for the first
+line of a shape, 2 for its second one, and `vertex` starts at 0 for each line. A
+route has no rows if all of its points are at one place. These points are left out:
 
 - those without a longitude or latitude, or with a longitude beyond 360 degrees
 - those at 85 degrees north or south and beyond, which are not on a web map
@@ -337,8 +347,9 @@ points are at one place. These points are left out:
 - a single one more than 500 km off a line that goes on where it was
 
 A route longer than 5,000 km gets no lanes and is drawn along its own points. If
-all routes together are longer than 40,000 km, so are the longest ones. Stretches
-of more than 50 km without a point, such as a ferry's, do not count.
+all routes together are longer than 40,000 km, so are the longest ones. Other shapes
+of these routes are left out once they add up to 400,000 km. Stretches of more than
+50 km without a point, such as a ferry's, do not count.
 
 Lanes are ordered by where the routes turn off, unless there are too many: the
 squares of the number of routes on each stretch of street may add up to 4 million

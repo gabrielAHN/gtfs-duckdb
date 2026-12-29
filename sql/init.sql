@@ -1072,7 +1072,8 @@ CREATE TABLE IF NOT EXISTS RouteShapeLanesTable (
   turn_radius DOUBLE
 );
 
--- One line per route or trip, and one lane for each where several share a street. gtfs_lay_out_lanes (src/route_lanes.cpp)
+-- The lines of each route or trip, and one lane for each route where several share a street: its main shape, which is the
+-- one with the most points, and what other shapes add to it, such as a branch. gtfs_lay_out_lanes (src/route_lanes.cpp)
 -- does the work; it has to see all routes that are drawn side by side at once. spacing_meters and snap_precision have no
 -- effect any more and are here for existing calls.
 CREATE OR REPLACE MACRO prepare_route_shape_lanes(
@@ -1096,34 +1097,34 @@ CREATE OR REPLACE MACRO prepare_route_shape_lanes(
       AND shape_id IN (SELECT shape_id FROM cand)
     GROUP BY shape_id
   ),
-  scored AS (
-    SELECT c.route_id, c.shape_id, c.tn, c.route_type, sl.n,
-           MAX(sl.n) OVER (PARTITION BY c.route_id) AS mx
+  ranked AS (
+    SELECT c.route_id, c.shape_id, c.tn, c.route_type,
+           ROW_NUMBER() OVER (PARTITION BY c.route_id ORDER BY sl.n DESC, c.tn DESC, c.shape_id) AS by_size
     FROM cand c JOIN shape_len sl USING (shape_id)
   ),
-  rep AS MATERIALIZED (
+  numbered AS MATERIALIZED (
     SELECT route_id, shape_id,
-           CAST(ROW_NUMBER() OVER (ORDER BY route_type, route_id) AS INTEGER) AS route
-    FROM (
-      SELECT *, DENSE_RANK() OVER (PARTITION BY route_id ORDER BY n DESC, tn DESC, shape_id) AS rk
-      FROM scored WHERE n >= 0.8 * mx
-    ) WHERE rk = 1
+           CAST(DENSE_RANK() OVER (ORDER BY route_type, route_id) AS INTEGER) AS route,
+           CAST(ROW_NUMBER() OVER (PARTITION BY route_id ORDER BY by_size > 1, tn DESC, shape_id) AS INTEGER) AS shape
+    FROM ranked
   ),
   laid_out AS (
     SELECT UNNEST(gtfs_lay_out_lanes(
-             list({'route': r.route, 'lon': CAST(s.shape_pt_lon AS DOUBLE), 'lat': CAST(s.shape_pt_lat AS DOUBLE)}
-                  ORDER BY r.route, s.shape_pt_sequence),
+             list({'route': r.route, 'shape': r.shape, 'lon': CAST(s.shape_pt_lon AS DOUBLE),
+                   'lat': CAST(s.shape_pt_lat AS DOUBLE)}
+                  ORDER BY r.route, r.shape, s.shape_pt_sequence),
              CAST(reach_meters AS DOUBLE), CAST(simplify_meters AS DOUBLE))) AS v
-    FROM rep r
+    FROM numbered r
     JOIN shapes s ON s.shape_id = r.shape_id
     WHERE s.shape_pt_lat IS NOT NULL AND s.shape_pt_lon IS NOT NULL
   )
-  SELECT r.route_id, r.shape_id, CAST(l.v.vertex AS DOUBLE) AS shape_pt_sequence,
+  SELECT r.route_id, r.shape_id || CASE WHEN l.v.part > 1 THEN '#' || l.v.part ELSE '' END AS shape_id,
+         CAST(l.v.vertex AS DOUBLE) AS shape_pt_sequence,
          l.v.lat AS lat, l.v.lon AS lon,
          CAST(l.v.band_index AS BIGINT) AS band_index, CAST(l.v.band_count AS BIGINT) AS band_count,
          l.v.slot AS slot_s, l.v.bundle AS bundle, l.v.turn_radius AS turn_radius
   FROM laid_out l
-  JOIN rep r ON r.route = l.v.route
+  JOIN numbered r ON r.route = l.v.route AND r.shape = l.v.shape
 );
 
 CREATE OR REPLACE MACRO finish_route_shape_bands(p_route_ids) AS TABLE (

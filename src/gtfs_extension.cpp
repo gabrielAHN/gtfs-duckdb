@@ -509,10 +509,11 @@ static bool ReadField(const RecursiveUnifiedVectorFormat &rows, idx_t field, idx
 }
 
 // gtfs_lay_out_lanes(points, reach_meters, simplify_meters): the points of all routes that are drawn together, those of
-// one route one after the other in the order of its shape.
+// one shape of a route one after the other in its order. The first shape of a route is the main one.
 static vector<LogicalType> LaneArguments() {
 	child_list_t<LogicalType> point;
 	point.emplace_back("route", LogicalType::INTEGER);
+	point.emplace_back("shape", LogicalType::INTEGER);
 	point.emplace_back("lon", LogicalType::DOUBLE);
 	point.emplace_back("lat", LogicalType::DOUBLE);
 	return {LogicalType::LIST(LogicalType::STRUCT(std::move(point))), LogicalType::DOUBLE, LogicalType::DOUBLE};
@@ -522,6 +523,8 @@ static vector<LogicalType> LaneArguments() {
 static LogicalType LanesType() {
 	child_list_t<LogicalType> vertex;
 	vertex.emplace_back("route", LogicalType::INTEGER);
+	vertex.emplace_back("shape", LogicalType::INTEGER);
+	vertex.emplace_back("part", LogicalType::INTEGER);
 	vertex.emplace_back("vertex", LogicalType::INTEGER);
 	vertex.emplace_back("lon", LogicalType::DOUBLE);
 	vertex.emplace_back("lat", LogicalType::DOUBLE);
@@ -566,53 +569,75 @@ static void LayOutLanesFunction(DataChunk &args, ExpressionState &, Vector &resu
 		}
 		const auto list = UnifiedVectorFormat::GetData<list_entry_t>(lists.unified)[list_index];
 		vector<int32_t> ids;
+		vector<vector<int32_t>> shape_ids;
 		std::unordered_map<int32_t, idx_t> places;
-		std::vector<std::vector<gtfs::LanePoint>> routes;
+		vector<std::unordered_map<int32_t, idx_t>> shape_places;
+		std::vector<std::vector<std::vector<gtfs::LanePoint>>> routes;
 		for (idx_t i = list.offset; i < list.offset + list.length; i++) {
 			auto &points = lists.children[0];
 			int32_t id;
+			int32_t shape_id;
 			gtfs::LanePoint point;
 			if (!points.unified.validity.RowIsValid(points.unified.sel->get_index(i)) || !ReadField(points, 0, i, id) ||
-			    !ReadField(points, 1, i, point.lon) || !ReadField(points, 2, i, point.lat)) {
+			    !ReadField(points, 1, i, shape_id) || !ReadField(points, 2, i, point.lon) ||
+			    !ReadField(points, 3, i, point.lat)) {
 				continue;
 			}
 			const auto place = places.emplace(id, ids.size());
+			const auto r = place.first->second;
 			if (place.second) {
 				ids.push_back(id);
+				shape_ids.emplace_back();
+				shape_places.emplace_back();
 				routes.emplace_back();
 			}
-			routes[place.first->second].push_back(point);
+			const auto shape = shape_places[r].emplace(shape_id, shape_ids[r].size());
+			if (shape.second) {
+				shape_ids[r].push_back(shape_id);
+				routes[r].emplace_back();
+			}
+			routes[r][shape.first->second].push_back(point);
 		}
 		const auto lanes = gtfs::LayOutLanes(routes, options);
 		idx_t vertices = 0;
-		for (auto &lane : lanes) {
-			vertices += lane.size();
+		for (auto &lines : lanes) {
+			for (auto &line : lines) {
+				vertices += line.vertices.size();
+			}
 		}
 		ListVector::Reserve(result, total + vertices);
 		ListVector::SetListSize(result, total + vertices);
 		auto &fields = StructVector::GetEntries(ListChild<ListVector>(result, 0));
 		auto route = WritableData<int32_t, FlatVector>(StructField(fields[0], 0), 0) + total;
-		auto number = WritableData<int32_t, FlatVector>(StructField(fields[1], 0), 0) + total;
-		auto lon = WritableData<double, FlatVector>(StructField(fields[2], 0), 0) + total;
-		auto lat = WritableData<double, FlatVector>(StructField(fields[3], 0), 0) + total;
-		auto slot = WritableData<double, FlatVector>(StructField(fields[4], 0), 0) + total;
-		auto bundle = WritableData<double, FlatVector>(StructField(fields[5], 0), 0) + total;
-		auto turn_radius = WritableData<double, FlatVector>(StructField(fields[6], 0), 0) + total;
-		auto band_index = WritableData<int32_t, FlatVector>(StructField(fields[7], 0), 0) + total;
-		auto band_count = WritableData<int32_t, FlatVector>(StructField(fields[8], 0), 0) + total;
+		auto shape = WritableData<int32_t, FlatVector>(StructField(fields[1], 0), 0) + total;
+		auto part = WritableData<int32_t, FlatVector>(StructField(fields[2], 0), 0) + total;
+		auto number = WritableData<int32_t, FlatVector>(StructField(fields[3], 0), 0) + total;
+		auto lon = WritableData<double, FlatVector>(StructField(fields[4], 0), 0) + total;
+		auto lat = WritableData<double, FlatVector>(StructField(fields[5], 0), 0) + total;
+		auto slot = WritableData<double, FlatVector>(StructField(fields[6], 0), 0) + total;
+		auto bundle = WritableData<double, FlatVector>(StructField(fields[7], 0), 0) + total;
+		auto turn_radius = WritableData<double, FlatVector>(StructField(fields[8], 0), 0) + total;
+		auto band_index = WritableData<int32_t, FlatVector>(StructField(fields[9], 0), 0) + total;
+		auto band_count = WritableData<int32_t, FlatVector>(StructField(fields[10], 0), 0) + total;
 		idx_t next = 0;
 		for (idx_t r = 0; r < lanes.size(); r++) {
-			for (idx_t v = 0; v < lanes[r].size(); v++, next++) {
-				const auto &vertex = lanes[r][v];
-				route[next] = ids[r];
-				number[next] = NumericCast<int32_t>(v);
-				lon[next] = vertex.lon;
-				lat[next] = vertex.lat;
-				slot[next] = vertex.slot;
-				bundle[next] = vertex.bundle;
-				turn_radius[next] = vertex.turn_radius;
-				band_index[next] = vertex.band_index;
-				band_count[next] = vertex.band_count;
+			vector<int32_t> parts(shape_ids[r].size(), 0);
+			for (const auto &line : lanes[r]) {
+				const auto line_part = ++parts[line.shape];
+				for (idx_t v = 0; v < line.vertices.size(); v++, next++) {
+					const auto &vertex = line.vertices[v];
+					route[next] = ids[r];
+					shape[next] = shape_ids[r][line.shape];
+					part[next] = line_part;
+					number[next] = NumericCast<int32_t>(v);
+					lon[next] = vertex.lon;
+					lat[next] = vertex.lat;
+					slot[next] = vertex.slot;
+					bundle[next] = vertex.bundle;
+					turn_radius[next] = vertex.turn_radius;
+					band_index[next] = vertex.band_index;
+					band_count[next] = vertex.band_count;
+				}
 			}
 		}
 		// Not before the list has its size: that can move the entries.

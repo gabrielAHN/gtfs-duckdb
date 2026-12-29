@@ -62,6 +62,19 @@ constexpr double NO_FOLD = 5000;
 constexpr double SAME_PLACE = 0.3;
 constexpr double SAME_VERTEX = 3;
 constexpr double SAME_CORNER = 4;
+// Another shape of a route has its own line where it is farther than BRANCH_REACH from the lines that the route has,
+// for SHORTEST_BRANCH or more. It may come near them for up to BRANCH_BREAK in between, as where it crosses them. Its
+// line starts BRANCH_START before the place where it leaves the others: at low zooms a lane turns off that far from a
+// corner. That place is at most BRANCH_SEARCH away.
+constexpr double BRANCH_REACH = 50;
+constexpr double SHORTEST_BRANCH = 300;
+constexpr double BRANCH_BREAK = 150;
+constexpr double BRANCH_START = 200;
+constexpr double BRANCH_SEARCH = 1000;
+// Lines of a route that are this close are on the same street.
+constexpr double SAME_STREET = 10;
+// How long all shapes together may be to be looked at for branches, as a multiple of what all routes may be.
+constexpr double MOST_SHAPES = 10;
 
 struct Vec {
 	Vec() : x(0), y(0) {
@@ -701,11 +714,22 @@ struct Hop {
 	double end;
 };
 
+//! A line of a route: the first one follows a whole shape, the others follow parts of the other shapes. All lines of a
+//! route are in one lane where they are on the same street.
 struct Route {
 	Path path;
 	std::vector<Place> places;
 	std::vector<Leg> legs;
 	std::vector<Hop> hops;
+	//! The first line of the same route.
+	int32_t main;
+	//! The shape it follows: its place among those of the route.
+	size_t shape;
+	//! Which samples are near an earlier line of the same route.
+	std::vector<char> repeats;
+	//! Whether it starts, or ends, on another line of the same route, and not where its shape does.
+	bool leaves_first;
+	bool leaves_last;
 };
 
 struct Street {
@@ -725,7 +749,10 @@ struct Street {
 struct Edge {
 	int32_t street;
 	size_t cut;
+	//! One line of each route.
 	std::vector<int32_t> routes;
+	//! The other lines of these routes, each with the place of its route in `routes`.
+	std::vector<std::pair<int32_t, size_t>> repeats;
 	//! For each of `routes`, its place from the left along the street.
 	std::vector<int32_t> lane;
 	//! For each pair of `routes`, the shared stretch it belongs to. Empty if there are too many: then the lanes are in
@@ -734,7 +761,16 @@ struct Edge {
 	int8_t feed_way = 1;
 
 	size_t IndexOf(int32_t route) const {
+		for (const auto &repeat : repeats) {
+			if (repeat.first == route) {
+				return repeat.second;
+			}
+		}
 		return static_cast<size_t>(std::lower_bound(routes.begin(), routes.end(), route) - routes.begin());
+	}
+	//! Whether the lane of the route is decided for this line of it.
+	bool Leads(int32_t route) const {
+		return std::binary_search(routes.begin(), routes.end(), route);
 	}
 	double Size() const {
 		return static_cast<double>(routes.size());
@@ -760,6 +796,16 @@ struct Shared {
 	//! What it costs if they cross there. More if neither of them turns: then they cross while side by side.
 	int8_t start_weight;
 	int8_t end_weight;
+};
+
+//! Stretches where two routes go on together, but one of them along another of its lines. The order is the same in all.
+struct Group {
+	size_t first;
+	//! 1 if the sides of this stretch are those of the first one, -1 if they are the opposite.
+	int side;
+	//! For the first stretch, the sides that all of them want, and the one that was decided.
+	int wanted;
+	int decided;
 };
 
 //! How routes go from one street to the next.
@@ -870,14 +916,17 @@ private:
 constexpr int32_t OWN_LINE = -1;
 constexpr int32_t EARLIER_SELF = -2;
 
+using Shape = std::vector<LanePoint>;
+
 class LaneLayout {
 public:
 	explicit LaneLayout(const LaneOptions &options_p)
 	    : options(options_p), scale(1), index(options_p.reach_meters * OPPOSITE_REACH) {
 	}
 
-	std::vector<std::vector<LaneVertex>> Run(const std::vector<std::vector<LanePoint>> &input) {
+	std::vector<std::vector<LaneLine>> Run(const std::vector<std::vector<Shape>> &input) {
 		Read(input);
+		lines_of.resize(input.size());
 		for (const auto r : order) {
 			FollowStreets(static_cast<int32_t>(r));
 		}
@@ -885,15 +934,33 @@ public:
 		CutStreets();
 		FindMoves();
 		FindShared();
+		TieBranches();
 		OrderLanes();
 		SettleBundles();
-		std::vector<std::vector<LaneVertex>> out(input.size());
+		std::vector<std::vector<LaneLine>> out(input.size());
 		for (size_t r = 0; r < routes.size(); r++) {
-			out[r] = routes[r].hops.empty() ? std::vector<LaneVertex>() : Draw(static_cast<int32_t>(r));
-			if (out[r].size() < 2) {
-				out[r] = DrawAlone(routes[r]);
+			const Route &route = routes[r];
+			LaneLine line = {route.shape, std::vector<LaneVertex>()};
+			if (!route.hops.empty()) {
+				line.vertices = Draw(static_cast<int32_t>(r));
 			}
-			KeepLongitude(input[r], out[r]);
+			if (line.vertices.size() < 2) {
+				line.vertices = DrawAlone(route);
+			}
+			auto &lines = out[static_cast<size_t>(route.main)];
+			for (const bool at_end : {false, true}) {
+				if ((at_end ? route.leaves_last : route.leaves_first) && line.vertices.size() > 1) {
+					JoinLane(line.vertices, at_end, lines);
+				}
+			}
+			lines.push_back(std::move(line));
+		}
+		for (size_t r = 0; r < out.size(); r++) {
+			for (auto &line : out[r]) {
+				if (!input[r].empty()) {
+					KeepLongitude(input[r][line.shape], line.vertices);
+				}
+			}
 		}
 		return out;
 	}
@@ -902,23 +969,29 @@ public:
 		LaneStats stats;
 		stats.streets = streets.size();
 		stats.edges = edges.size();
-		for (const auto &stretch : stretches) {
-			const bool both = stretch.side_at_start && stretch.side_at_end;
-			stats.crossings_needed += both && stretch.side_at_start != stretch.side_at_end;
-			stats.crossings_made += stretch.side_at_start && stretch.side_at_start != stretch.side_decided;
-			stats.crossings_made += stretch.side_at_end && stretch.side_at_end != stretch.side_decided;
+		// For each group, how many of its ends want the first route on the left, and on the right.
+		std::vector<std::pair<size_t, size_t>> ends(groups.size());
+		for (size_t s = 0; s < stretches.size(); s++) {
+			auto &sides = ends[groups[s].first];
+			for (const int side : {stretches[s].side_at_start, stretches[s].side_at_end}) {
+				(side * groups[s].side > 0 ? sides.first : sides.second) += side != 0;
+			}
+		}
+		for (size_t s = 0; s < groups.size(); s++) {
+			stats.crossings_needed += std::min(ends[s].first, ends[s].second);
+			stats.crossings_made += groups[s].decided > 0 ? ends[s].second : ends[s].first;
 		}
 		return stats;
 	}
 
 private:
-	void Read(const std::vector<std::vector<LanePoint>> &input) {
-		std::vector<std::vector<LanePoint>> lines;
+	void Read(const std::vector<std::vector<Shape>> &input) {
+		std::vector<Shape> lines;
 		double lat_sum = 0;
 		double count = 0;
 		double lon = INF;
-		for (const auto &points : input) {
-			lines.push_back(Usable(points, lon));
+		for (const auto &shapes : input) {
+			lines.push_back(shapes.empty() ? Shape() : Usable(shapes[0], lon));
 			for (const auto &point : lines.back()) {
 				lat_sum += point.lat;
 				count++;
@@ -928,22 +1001,18 @@ private:
 		scale = EARTH_RADIUS * std::cos((count > 0 ? lat_sum / count : 0) * DEGREE);
 		routes.resize(input.size());
 		for (size_t r = 0; r < input.size(); r++) {
-			std::vector<Vec> line;
-			for (const auto &point : lines[r]) {
-				line.push_back(
-				    Vec(scale * point.lon * DEGREE, scale * std::log(std::tan(PI / 4 + point.lat * DEGREE / 2))));
-			}
-			for (const auto &p : Clean(line, options.simplify_meters)) {
-				routes[r].path.push_back(PathPoint(p, 0));
-			}
-			Measure(routes[r].path);
+			routes[r].path = PathOf(lines[r]);
+			routes[r].main = static_cast<int32_t>(r);
+			routes[r].shape = 0;
 			if (routes[r].path.size() > 1) {
 				order.push_back(r);
 			}
 		}
+		const auto longer = [&](size_t a, size_t b) {
+			return routes[a].path.back().at > routes[b].path.back().at;
+		};
 		// The longest route of a street leads it as far as possible.
-		std::stable_sort(order.begin(), order.end(),
-		                 [&](size_t a, size_t b) { return routes[a].path.back().at > routes[b].path.back().at; });
+		std::stable_sort(order.begin(), order.end(), longer);
 		// The longest ones do without lanes, by themselves or if all are too long together.
 		double total = 0;
 		size_t first = order.size();
@@ -958,13 +1027,143 @@ private:
 		order.erase(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(first));
 		for (const auto r : order) {
 			routes[r].path = Densify(routes[r].path, SAMPLE_STEP);
+			routes[r].repeats.assign(routes[r].path.size(), 0);
 		}
+		// Branches come after all of them, so that they start on streets that are known.
+		double looked_at = 0;
+		for (size_t r = 0; r < input.size(); r++) {
+			if (routes[r].path.size() < 2 || !routes[r].repeats.empty()) {
+				FindBranches(r, input[r], lon, looked_at);
+			}
+		}
+		const auto branches = static_cast<std::ptrdiff_t>(order.size());
+		for (size_t r = input.size(); r < routes.size(); r++) {
+			total += routes[r].path.back().at;
+			if (total <= options.longest_total_meters) {
+				order.push_back(r);
+			}
+		}
+		std::stable_sort(order.begin() + branches, order.end(), longer);
+	}
+
+	//! The points of a shape on the map, without needless ones.
+	Path PathOf(const Shape &points) const {
+		std::vector<Vec> line;
+		for (const auto &point : points) {
+			line.push_back(
+			    Vec(scale * point.lon * DEGREE, scale * std::log(std::tan(PI / 4 + point.lat * DEGREE / 2))));
+		}
+		Path path;
+		for (const auto &p : Clean(line, options.simplify_meters)) {
+			path.push_back(PathPoint(p, 0));
+		}
+		Measure(path);
+		return path;
+	}
+
+	//! Adds a line for each stretch of the other shapes of a route that none of its lines is near yet.
+	void FindBranches(size_t r, const std::vector<Shape> &shapes, double &lon, double &looked_at) {
+		std::vector<Path> lines;
+		SegmentIndex near(BRANCH_REACH);
+		const auto add = [&](const Path &line) {
+			near.Add(static_cast<int32_t>(lines.size()), line);
+			lines.push_back(line);
+		};
+		add(routes[r].path);
+		for (size_t s = 1; s < shapes.size(); s++) {
+			Path path = PathOf(Usable(shapes[s], lon));
+			const double length = SampledLength(path);
+			// Keeps the time in check. No city comes near this.
+			if (path.size() < 2 || length > options.longest_route_meters ||
+			    looked_at + length > MOST_SHAPES * options.longest_total_meters) {
+				continue;
+			}
+			looked_at += length;
+			path = Densify(path, SAMPLE_STEP);
+			std::vector<double> away(path.size(), INF);
+			for (size_t i = 0; i < path.size(); i++) {
+				near.Near(path[i].p, [&](int32_t line, size_t segment) {
+					const Path &other = lines[static_cast<size_t>(line)];
+					away[i] = std::min(away[i], DistanceToSegment(path[i].p, other[segment].p, other[segment + 1].p));
+				});
+			}
+			for (const auto &part : BranchesOf(path, away)) {
+				const auto first = static_cast<std::ptrdiff_t>(part.first);
+				const auto end = static_cast<std::ptrdiff_t>(part.second + 1);
+				Route branch = Route();
+				branch.path.assign(path.begin() + first, path.begin() + end);
+				for (auto i = first; i < end; i++) {
+					branch.repeats.push_back(away[static_cast<size_t>(i)] <= BRANCH_REACH);
+				}
+				Measure(branch.path);
+				branch.main = static_cast<int32_t>(r);
+				branch.shape = s;
+				branch.leaves_first = part.first > 0;
+				branch.leaves_last = part.second + 1 < path.size();
+				add(branch.path);
+				routes.push_back(std::move(branch));
+			}
+		}
+	}
+
+	//! The first and last samples of the parts of a shape that need a line, given how far each sample is from the lines
+	//! that its route has.
+	static std::vector<std::pair<size_t, size_t>> BranchesOf(const Path &path, const std::vector<double> &away) {
+		std::vector<std::pair<size_t, size_t>> parts;
+		const size_t n = path.size();
+		for (size_t i = 0; i < n; i++) {
+			if (away[i] <= BRANCH_REACH) {
+				continue;
+			}
+			size_t last = i;
+			double length = 0;
+			for (size_t k = i + 1; k < n && (away[k] > BRANCH_REACH || path[k].at - path[last].at < BRANCH_BREAK);
+			     k++) {
+				if (away[k] > BRANCH_REACH) {
+					length += last + 1 == k ? path[k].at - path[last].at : 0;
+					last = k;
+				}
+			}
+			if (length >= SHORTEST_BRANCH) {
+				const size_t first = StartOf(path, away, i, true);
+				const size_t end = StartOf(path, away, last, false);
+				if (!parts.empty() && first <= parts.back().second) {
+					parts.back().second = end;
+				} else {
+					parts.push_back(std::make_pair(first, end));
+				}
+			}
+			i = last;
+		}
+		return parts;
+	}
+
+	//! Where the line of a branch starts, or ends, if its first or last sample that is away from the others is `i`.
+	static size_t StartOf(const Path &path, const std::vector<double> &away, size_t i, bool before) {
+		const auto next = [&](size_t k) {
+			return before ? (k ? k - 1 : NONE) : (k + 1 < path.size() ? k + 1 : NONE);
+		};
+		size_t joint = i;
+		for (size_t k = i; k != NONE && std::abs(path[k].at - path[i].at) <= BRANCH_SEARCH; k = next(k)) {
+			joint = away[k] < away[joint] ? k : joint;
+			if (away[k] <= SAME_STREET) {
+				break;
+			}
+		}
+		// It goes on along the other line, but not where the shape turns off that line again.
+		size_t start = joint;
+		for (size_t k = joint;
+		     k != NONE && std::abs(path[k].at - path[joint].at) <= BRANCH_START && away[k] <= away[joint] + SAME_STREET;
+		     k = next(k)) {
+			start = k;
+		}
+		return start;
 	}
 
 	//! The points of a route that can be on the map, in one piece also where it crosses the 180th meridian: `around` is
 	//! the longitude of the first point of all. Without wrong ones, such as 0, 0.
-	static std::vector<LanePoint> Usable(const std::vector<LanePoint> &points, double &around) {
-		std::vector<LanePoint> line;
+	static Shape Usable(const Shape &points, double &around) {
+		Shape line;
 		for (auto point : points) {
 			if (!(std::abs(point.lat) < 85 && std::abs(point.lon) <= 360)) {
 				continue;
@@ -980,7 +1179,7 @@ private:
 	//! Drops points that cannot be meant, if they are farther from the rest of a line than any street is long: those at
 	//! 0, 0, and a single one that is too far away for a way there and back. Anything else can be an island or a stop
 	//! of a night train, and is drawn as it is in the feed.
-	static std::vector<LanePoint> WithoutWrong(const std::vector<LanePoint> &line) {
+	static Shape WithoutWrong(const Shape &line) {
 		constexpr double AT_ZERO = 1000;
 		constexpr double TOO_FAR = 500000;
 		struct Piece {
@@ -1010,7 +1209,7 @@ private:
 		for (const auto &piece : pieces) {
 			has_streets = has_streets || piece.length > AT_ZERO;
 		}
-		std::vector<LanePoint> out;
+		Shape out;
 		for (size_t k = 0; k < pieces.size(); k++) {
 			const Piece &piece = pieces[k];
 			if (has_streets && piece.length <= 0 && !out.empty() && k + 1 < pieces.size()) {
@@ -1150,6 +1349,16 @@ private:
 		std::vector<double> total;
 		// The stop of a ferry on somebody else's street is no way along that street.
 		const auto stops = FindFerryStops(path);
+		// Where a branch is beside another line of its route, it is on the same street.
+		std::set<int32_t> own_streets;
+		if (route.main != r) {
+			for (const auto line : lines_of[static_cast<size_t>(route.main)]) {
+				for (const auto &leg : RouteOf(line).legs) {
+					own_streets.insert(leg.street);
+				}
+			}
+		}
+		lines_of[static_cast<size_t>(route.main)].push_back(r);
 		for (size_t i = 0; i < n; i++) {
 			starts[i] = choices.size();
 			const Vec heading = DirectionOf(path, i);
@@ -1162,6 +1371,7 @@ private:
 				const Path &line = StreetOf(street).line;
 				if ((IsFerry(line, segment) ? by_ferry : !stops[i]) &&
 				    Match(path[i].p, heading, line, segment, street, choice)) {
+					choice.cost *= route.repeats[i] && own_streets.count(street) ? 0.5 : 1;
 					found.push_back(choice);
 				}
 			});
@@ -1359,6 +1569,10 @@ private:
 				}
 				auto &means = sides[leg.way > 0][static_cast<size_t>(leg.street)];
 				for (size_t i = leg.first; i < leg.last; i++) {
+					// A route has one say, not one for each of its lines.
+					if (route.repeats[i]) {
+						continue;
+					}
 					const Place *low = &route.places[i];
 					const Place *high = &route.places[i + 1];
 					if (low->at > high->at) {
@@ -1520,6 +1734,9 @@ private:
 			size_t leg;
 			double low;
 			double high;
+			//! Whether the line starts or ends there on top of another one of its route. That is no junction.
+			bool low_open;
+			bool high_open;
 		};
 		std::vector<std::vector<Span>> spans(streets.size());
 		for (size_t r = 0; r < routes.size(); r++) {
@@ -1531,15 +1748,36 @@ private:
 					low = std::min(low, routes[r].places[i].at);
 					high = std::max(high, routes[r].places[i].at);
 				}
-				spans[static_cast<size_t>(leg.street)].push_back({static_cast<int32_t>(r), l, low, high});
+				auto &here = spans[static_cast<size_t>(leg.street)];
+				const auto open = [&](bool at_end) {
+					if (at_end ? l + 1 < routes[r].legs.size() : l > 0) {
+						return false;
+					}
+					const double at = routes[r].places[at_end ? leg.last : leg.first].at;
+					for (const auto &span : here) {
+						if (span.route != static_cast<int32_t>(r) && span.low <= at && at <= span.high &&
+						    routes[static_cast<size_t>(span.route)].main == routes[r].main) {
+							return true;
+						}
+					}
+					return false;
+				};
+				const bool start_open = routes[r].main != static_cast<int32_t>(r) && open(false);
+				const bool end_open = routes[r].main != static_cast<int32_t>(r) && open(true);
+				here.push_back({static_cast<int32_t>(r), l, low, high, leg.way > 0 ? start_open : end_open,
+				                leg.way > 0 ? end_open : start_open});
 			}
 		}
 		for (size_t s = 0; s < streets.size(); s++) {
 			Street &street = streets[s];
 			std::vector<double> marks;
 			for (const auto &span : spans[s]) {
-				marks.push_back(span.low);
-				marks.push_back(span.high);
+				if (!span.low_open) {
+					marks.push_back(span.low);
+				}
+				if (!span.high_open) {
+					marks.push_back(span.high);
+				}
 			}
 			std::sort(marks.begin(), marks.end());
 			std::vector<double> &cuts = street.cuts;
@@ -1566,6 +1804,9 @@ private:
 			for (bool added = true; added;) {
 				added = false;
 				for (const auto &span : spans[s]) {
+					if (span.low_open || span.high_open) {
+						continue;
+					}
 					const double cut = cuts[nearest(span.low)];
 					const double end = std::abs(cut - span.low) > std::abs(cut - span.high) ? span.low : span.high;
 					if (cut == cuts[nearest(span.high)] && span.high - span.low >= SHORTEST_EDGE &&
@@ -1587,6 +1828,12 @@ private:
 				Leg &leg = routes[static_cast<size_t>(span.route)].legs[span.leg];
 				leg.from = nearest(span.low);
 				leg.to = nearest(span.high);
+				if (span.low_open && leg.from && cuts[leg.from] > span.low) {
+					leg.from--;
+				}
+				if (span.high_open && leg.to + 1 < cuts.size() && cuts[leg.to] < span.high) {
+					leg.to++;
+				}
 				if (cuts.size() == 2 && leg.from == leg.to) {
 					leg.from = 0;
 					leg.to = 1;
@@ -1599,6 +1846,7 @@ private:
 		for (auto &edge : edges) {
 			std::sort(edge.routes.begin(), edge.routes.end());
 			edge.routes.erase(std::unique(edge.routes.begin(), edge.routes.end()), edge.routes.end());
+			JoinLines(edge);
 			edge.lane.assign(edge.routes.size(), 0);
 		}
 		for (auto &route : routes) {
@@ -1614,6 +1862,24 @@ private:
 				}
 			}
 		}
+	}
+
+	//! Leaves one line of each route in the routes of an edge: the first one.
+	void JoinLines(Edge &edge) const {
+		if (edge.routes.empty() || RouteOf(edge.routes.back()).main == edge.routes.back()) {
+			return;
+		}
+		std::map<int32_t, size_t> places;
+		std::vector<int32_t> leading;
+		for (const auto r : edge.routes) {
+			const auto place = places.insert(std::make_pair(RouteOf(r).main, leading.size()));
+			if (place.second) {
+				leading.push_back(r);
+			} else {
+				edge.repeats.push_back(std::make_pair(r, place.first->second));
+			}
+		}
+		edge.routes = leading;
 	}
 
 	//! Whether a route would be drawn elsewhere without one of its legs.
@@ -1913,7 +2179,9 @@ private:
 		for (size_t r = 0; r < routes.size(); r++) {
 			for (size_t h = routes[r].hops.size(); h-- > 0;) {
 				const auto e = static_cast<size_t>(routes[r].hops[h].edge);
-				hop_of[e][edges[e].IndexOf(static_cast<int32_t>(r))] = h;
+				if (edges[e].Leads(static_cast<int32_t>(r))) {
+					hop_of[e][edges[e].IndexOf(static_cast<int32_t>(r))] = h;
+				}
 			}
 		}
 		FindFeedWays();
@@ -1924,6 +2192,9 @@ private:
 			for (size_t h = 0; h < route.hops.size(); h++) {
 				const auto e = static_cast<size_t>(route.hops[h].edge);
 				Edge &edge = edges[e];
+				if (!edge.Leads(static_cast<int32_t>(r))) {
+					continue;
+				}
 				const size_t n = edge.routes.size();
 				const size_t ia = edge.IndexOf(static_cast<int32_t>(r));
 				for (size_t ib = ia + 1; ib < n && !edge.shared.empty(); ib++) {
@@ -1987,6 +2258,87 @@ private:
 			};
 			stretch.start_weight = weight(false);
 			stretch.end_weight = weight(true);
+		}
+	}
+
+	//! Where two routes go on together, but one of them along another of its lines, they stay in the same order.
+	void TieBranches() {
+		std::vector<std::vector<std::pair<int32_t, int>>> ties(stretches.size());
+		for (size_t r = 0; r < routes.size(); r++) {
+			const auto id = static_cast<int32_t>(r);
+			const auto &hops = routes[r].hops;
+			for (size_t h = 0; h < hops.size() && routes[r].main != id; h++) {
+				const Edge &edge = EdgeOf(hops[h].edge);
+				for (const bool ahead : {false, true}) {
+					const size_t next = ahead ? h + 1 : h - 1;
+					if (next >= hops.size() || !edge.Leads(id)) {
+						continue;
+					}
+					const Edge &beside = EdgeOf(hops[next].edge);
+					if (beside.Leads(id) || edge.shared.empty() || beside.shared.empty()) {
+						continue;
+					}
+					const size_t i = edge.IndexOf(id);
+					const size_t j = beside.IndexOf(id);
+					for (size_t k = 0; k < edge.routes.size(); k++) {
+						for (size_t m = 0; m < beside.routes.size() && k != i; m++) {
+							if (m == j || RouteOf(edge.routes[k]).main != RouteOf(beside.routes[m]).main) {
+								continue;
+							}
+							const auto a = edge.shared[i * edge.routes.size() + k];
+							const auto b = beside.shared[j * beside.routes.size() + m];
+							const int side = SideAlong(a, id, hops[h]) * SideAlong(b, beside.routes[j], hops[next]);
+							ties[static_cast<size_t>(a)].push_back(std::make_pair(b, side));
+							ties[static_cast<size_t>(b)].push_back(std::make_pair(a, side));
+						}
+					}
+				}
+			}
+		}
+		GroupStretches(ties);
+	}
+
+	//! 1 if a side of a stretch above zero means that the route `r` is on the left of the other one, seen along `hop`.
+	//! -1 if it is on the right then.
+	int SideAlong(int32_t s, int32_t r, const Hop &hop) const {
+		const Shared &stretch = stretches[static_cast<size_t>(s)];
+		int way = 0;
+		for (const auto &other : RouteOf(stretch.a).hops) {
+			if (other.edge == hop.edge) {
+				way = other.way;
+				break;
+			}
+		}
+		return (stretch.a == r ? 1 : -1) * (way == hop.way ? 1 : -1);
+	}
+
+	//! Puts stretches that are tied to each other into one group. Its sides are as seen on its first stretch.
+	void GroupStretches(const std::vector<std::vector<std::pair<int32_t, int>>> &ties) {
+		groups.assign(stretches.size(), Group());
+		for (size_t first = 0; first < stretches.size(); first++) {
+			if (groups[first].side) {
+				continue;
+			}
+			groups[first].side = 1;
+			std::vector<size_t> open(1, first);
+			while (!open.empty()) {
+				const size_t s = open.back();
+				open.pop_back();
+				const Shared &stretch = stretches[s];
+				Group &group = groups[first];
+				groups[s].first = first;
+				const int side = groups[s].side;
+				group.wanted +=
+				    side * (stretch.side_at_start * stretch.start_weight + stretch.side_at_end * stretch.end_weight);
+				group.decided = group.decided ? group.decided : side * stretch.side_decided;
+				for (const auto &tie : ties[s]) {
+					auto &next = groups[static_cast<size_t>(tie.first)];
+					if (!next.side) {
+						next.side = side * tie.second;
+						open.push_back(static_cast<size_t>(tie.first));
+					}
+				}
+			}
 		}
 	}
 
@@ -2077,6 +2429,11 @@ private:
 		return after > before ? route.hops[after].start - route.hops[before].end : 0;
 	}
 
+	//! Whether a place is beyond an end of a branch that is on top of another line of its route.
+	static bool IsOnOther(const Route &route, double at) {
+		return (at < 0 && route.leaves_first) || (at > route.path.back().at && route.leaves_last);
+	}
+
 	//! On which side of the second route the first one is where they part, seen along the first route: above zero for
 	//! the left. Zero if they never part.
 	int8_t SideAt(const Shared &stretch, bool at_end) const {
@@ -2095,6 +2452,10 @@ private:
 		for (const double length : {20.0, 35.0, 50.0, 70.0, 90.0, 120.0, 160.0, 200.0, 250.0}) {
 			const double at_a = from_a + sign_a * length;
 			const double at_b = from_b + sign_b * length;
+			// From there, one of them goes along another line of its route.
+			if (IsOnOther(a, at_a) || IsOnOther(b, at_b)) {
+				return 0;
+			}
 			const Vec pa = PositionAt(a.path, at_a);
 			const Vec pb = PositionAt(b.path, at_b);
 			if (Distance(pa, pb) < 30) {
@@ -2152,9 +2513,9 @@ private:
 		std::vector<double> wanted(n * n, 0);
 		for (size_t i = 0; i < n; i++) {
 			for (size_t j = i + 1; j < n; j++) {
-				const Shared &stretch = stretches[static_cast<size_t>(edge.shared[i * n + j])];
-				const double side = way[i] * (stretch.side_at_start * stretch.start_weight +
-				                              stretch.side_at_end * stretch.end_weight + 50.0 * stretch.side_decided);
+				const Group &own = groups[static_cast<size_t>(edge.shared[i * n + j])];
+				const Group &group = groups[own.first];
+				const double side = way[i] * own.side * (group.wanted + 50.0 * group.decided);
 				wanted[i * n + j] = side;
 				wanted[j * n + i] = -side;
 			}
@@ -2204,9 +2565,10 @@ private:
 		}
 		for (size_t i = 0; i < n; i++) {
 			for (size_t j = i + 1; j < n; j++) {
-				Shared &stretch = stretches[static_cast<size_t>(edge.shared[i * n + j])];
-				if (!stretch.side_decided) {
-					stretch.side_decided = static_cast<int8_t>((edge.lane[i] < edge.lane[j] ? 1 : -1) * way[i]);
+				const Group &own = groups[static_cast<size_t>(edge.shared[i * n + j])];
+				Group &group = groups[own.first];
+				if (!group.decided) {
+					group.decided = (edge.lane[i] < edge.lane[j] ? 1 : -1) * way[i] * own.side;
 				}
 			}
 		}
@@ -2374,9 +2736,18 @@ private:
 		if (known != others.end()) {
 			return known->second;
 		}
-		const auto &a = EdgeOf(edge).routes;
-		const auto &b = EdgeOf(than).routes;
+		const auto a = MainLines(EdgeOf(edge));
+		const auto b = MainLines(EdgeOf(than));
 		return others[std::make_pair(edge, than)] = !std::includes(b.begin(), b.end(), a.begin(), a.end());
+	}
+
+	std::vector<int32_t> MainLines(const Edge &edge) const {
+		std::vector<int32_t> mains;
+		for (const auto r : edge.routes) {
+			mains.push_back(RouteOf(r).main);
+		}
+		std::sort(mains.begin(), mains.end());
+		return mains;
 	}
 
 	//! The part of a change that is made before the junction; the rest comes after it. Room for a route that joins has
@@ -2528,6 +2899,97 @@ private:
 		return out;
 	}
 
+	//! Where a branch starts or ends beside the lane of its route, because it is on another street there or that street
+	//! has other lanes, it goes over to that lane along the other line.
+	void JoinLane(std::vector<LaneVertex> &branch, bool at_end, const std::vector<LaneLine> &lines) const {
+		constexpr double LEAST = 30;
+		constexpr double MOST = 150;
+		if (!at_end) {
+			std::reverse(branch.begin(), branch.end());
+		}
+		// Slots are to the left of the way of a line.
+		const double turned = at_end ? 1 : -1;
+		const LaneVertex last = branch.back();
+		const double own = turned * last.slot;
+		const Vec p = PlaceOf(last);
+		Vec heading;
+		for (size_t i = branch.size() - 1; i-- > 0 && Dot(heading, heading) <= 0;) {
+			heading = p - PlaceOf(branch[i]);
+		}
+		const std::vector<LaneVertex> *line = nullptr;
+		size_t segment = 0;
+		double part = 0;
+		double least = 2 * BRANCH_REACH;
+		for (const auto &other : lines) {
+			for (size_t i = 0; i + 1 < other.vertices.size(); i++) {
+				const Vec a = PlaceOf(other.vertices[i]);
+				const Vec b = PlaceOf(other.vertices[i + 1]);
+				const double length = Dot(b - a, b - a);
+				const double t = length > 0 ? std::max(0.0, std::min(1.0, Dot(p - a, b - a) / length)) : 0;
+				if (length > 0 && Distance(p, Mix(a, b, t)) < least) {
+					least = Distance(p, Mix(a, b, t));
+					line = &other.vertices;
+					segment = i;
+					part = t;
+				}
+			}
+		}
+		if (line) {
+			const LaneVertex &a = (*line)[segment];
+			const LaneVertex &b = (*line)[segment + 1];
+			const Vec start = Mix(PlaceOf(a), PlaceOf(b), part);
+			const int way = Dot(heading, PlaceOf(b) - PlaceOf(a)) < 0 ? -1 : 1;
+			const double lanes = std::abs(way * (a.slot + (b.slot - a.slot) * part) - own);
+			if (least > 1 || lanes > 0.25) {
+				const double wanted = std::max(LEAST, std::min(MOST, std::max(3 * least, 15 * lanes)));
+				// The way along the other line, as far as it goes.
+				std::vector<std::pair<double, LaneVertex>> along;
+				double at = 0;
+				Vec from = start;
+				for (size_t i = way > 0 ? segment + 1 : segment; i < line->size() && at < wanted; way > 0 ? i++ : i--) {
+					LaneVertex vertex = (*line)[i];
+					const Vec to = PlaceOf(vertex);
+					const double length = Distance(from, to);
+					if (at + length > wanted) {
+						const LaneVertex &before = (*line)[way > 0 ? i - 1 : i + 1];
+						const Vec place = Mix(from, to, (wanted - at) / length);
+						const double whole = Distance(PlaceOf(before), to);
+						const double t = whole > 0 ? Distance(PlaceOf(before), place) / whole : 1;
+						vertex.lon = VertexAt(place).lon;
+						vertex.lat = VertexAt(place).lat;
+						vertex.slot = before.slot + (vertex.slot - before.slot) * t;
+						vertex.bundle = before.bundle + (vertex.bundle - before.bundle) * t;
+						vertex.turn_radius = std::min(before.turn_radius, vertex.turn_radius);
+					}
+					at += length;
+					from = to;
+					along.push_back(std::make_pair(std::min(at, wanted), vertex));
+				}
+				const double length = along.empty() ? 0 : along.back().first;
+				for (const auto &step : along) {
+					LaneVertex vertex = step.second;
+					const double t = length > 0 ? step.first / length : 1;
+					const LaneVertex place = VertexAt(PlaceOf(vertex) + (p - start) * (1 - t));
+					vertex.lon = place.lon;
+					vertex.lat = place.lat;
+					vertex.slot = turned * (own + (way * vertex.slot - own) * t);
+					vertex.bundle = last.bundle + (vertex.bundle - last.bundle) * t;
+					vertex.turn_radius = std::min(last.turn_radius, vertex.turn_radius);
+					if (length > 0) {
+						branch.push_back(vertex);
+					}
+				}
+			}
+		}
+		if (!at_end) {
+			std::reverse(branch.begin(), branch.end());
+		}
+	}
+
+	Vec PlaceOf(const LaneVertex &vertex) const {
+		return Vec(scale * vertex.lon * DEGREE, scale * std::log(std::tan(PI / 4 + vertex.lat * DEGREE / 2)));
+	}
+
 	LaneVertex VertexAt(Vec p) const {
 		LaneVertex vertex;
 		vertex.lon = p.x / scale / DEGREE;
@@ -2551,7 +3013,7 @@ private:
 	}
 
 	//! Where the first point of a route is at 179 or -181 is up to the feed.
-	static void KeepLongitude(const std::vector<LanePoint> &points, std::vector<LaneVertex> &line) {
+	static void KeepLongitude(const Shape &points, std::vector<LaneVertex> &line) {
 		double around = INF;
 		const auto usable = Usable(points, around);
 		const double turns = line.empty() || usable.empty() ? 0 : std::round((usable[0].lon - line[0].lon) / 360);
@@ -3044,9 +3506,13 @@ private:
 	std::vector<size_t> order;
 	SegmentIndex index;
 	std::vector<Route> routes;
+	//! For the first line of each route, all of its lines that are on streets.
+	std::vector<std::vector<int32_t>> lines_of;
 	std::vector<Street> streets;
 	std::vector<Edge> edges;
 	std::vector<Shared> stretches;
+	//! For each of them, the group it is in. The totals of a group are at its first stretch.
+	std::vector<Group> groups;
 	std::map<std::pair<int64_t, int64_t>, Move> moves;
 	//! For both ends of each edge: lanes that its bundle is to the left of the middle, and what is added to its size.
 	std::vector<double> shift;
@@ -3057,8 +3523,8 @@ private:
 
 } // namespace
 
-std::vector<std::vector<LaneVertex>> LayOutLanes(const std::vector<std::vector<LanePoint>> &routes,
-                                                 const LaneOptions &options, LaneStats *stats) {
+std::vector<std::vector<LaneLine>> LayOutLanes(const std::vector<std::vector<std::vector<LanePoint>>> &routes,
+                                               const LaneOptions &options, LaneStats *stats) {
 	LaneLayout layout(options);
 	auto lanes = layout.Run(routes);
 	if (stats) {

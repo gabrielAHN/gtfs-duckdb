@@ -36,6 +36,13 @@ struct LaneOptions {
 	double longest_total_meters = 40e6;
 };
 
+//! A line of a route.
+struct LaneLine {
+	//! The shape it follows: its place among those of the route.
+	size_t shape;
+	std::vector<LaneVertex> vertices;
+};
+
 struct LaneStats {
 	size_t streets = 0;
 	size_t edges = 0;
@@ -46,7 +53,12 @@ struct LaneStats {
 
 //! Lays routes that share a street side by side: one centre line for all of them, and one lane for each. Lanes are
 //! ordered by where the routes turn off, so they cross at junctions, and only where they must.
-std::vector<std::vector<LaneVertex>> LayOutLanes(const std::vector<std::vector<LanePoint>> &routes,
-                                                 const LaneOptions &options, LaneStats *stats = nullptr);
+//!
+//! Each route has one or more shapes. The first one is drawn in full, and has the first line of the result, which may
+//! be empty. Of the others, in their order, only the stretches are drawn that no line of the route is near yet, such as
+//! a branch or the street of the other direction. Where such a line leaves the others, it starts some way before that,
+//! on top of them.
+std::vector<std::vector<LaneLine>> LayOutLanes(const std::vector<std::vector<std::vector<LanePoint>>> &routes,
+                                               const LaneOptions &options, LaneStats *stats = nullptr);
 
 } // namespace gtfs

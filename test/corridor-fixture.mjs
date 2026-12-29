@@ -25,12 +25,17 @@ export function runSQL(sql) {
   if (result.error || result.status !== 0) throw new Error(result.error?.message || result.stderr);
   return result.stdout.trim() ? JSON.parse(result.stdout) : [];
 }
-/** Lays out routes given as meters east and north of a place, and runs `select` on RouteShapeLanesTable. */
+/**
+ * Lays out routes given as meters east and north of a place, or as an object of such shapes, and runs `select` on
+ * RouteShapeLanesTable.
+ */
 export function fixture(points, select, lat = 0, lon = 0) {
-  const rows = Object.entries(points).flatMap(([id, coordinates]) =>
-    coordinates.map(
-      ([x, y], i) =>
-        `(${quote(id)},${quote(id)},${i},${lat + y / 111320},${lon + x / (111320 * Math.cos((lat * Math.PI) / 180))})`,
+  const rows = Object.entries(points).flatMap(([id, shapes]) =>
+    Object.entries(Array.isArray(shapes) ? { [id]: shapes } : shapes).flatMap(([shape, coordinates]) =>
+      coordinates.map(
+        ([x, y], i) =>
+          `(${quote(id)},${quote(shape)},${i},${lat + y / 111320},${lon + x / (111320 * Math.cos((lat * Math.PI) / 180))})`,
+      ),
     ),
   );
   return runSQL(`

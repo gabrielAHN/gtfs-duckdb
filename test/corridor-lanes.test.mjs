@@ -87,6 +87,120 @@ test("a route joining a street keeps one side of it afterwards", () => {
   assert.ok(Math.abs(at(A, 1500).slot - 0.5) < 0.05, JSON.stringify(at(A, 1500)));
 });
 
+/** The lines of routes with several shapes: those of each route by shape_id. The shape with the most points is the main one. */
+const linesOf = (routes) => {
+  const lines = {};
+  for (const row of fixture(
+    routes,
+    `SELECT route_id, shape_id, lon * 111320 x, lat * 111320 y, slot_s slot, band_count n
+     FROM RouteShapeLanesTable ORDER BY route_id, shape_id, shape_pt_sequence`,
+  ))
+    ((lines[row.route_id] ??= {})[row.shape_id] ??= []).push(row);
+  return lines;
+};
+const off = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+test("a branch has a line that starts on the main line, in the lane of its route", () => {
+  const { R, S } = linesOf({
+    R: {
+      a: path([0, 0], [0, 6000], [0, 12000]),
+      b: path([0, 0], [0, 6000], [3000, 9000]),
+      // The way back.
+      c: path([3000, 9000], [0, 6000], [0, 0]),
+    },
+    S: { d: path([0, 0], [0, 6000], [3000, 9000]) },
+  });
+  assert.deepEqual([Object.keys(R), Object.keys(S)], [["a", "b"], ["d"]]);
+  const [first, last] = [R.b[0], R.b.at(-1)];
+  assert.ok(first.y > 5700 && first.y < 5950 && Math.abs(first.x) < 1, JSON.stringify(first));
+  assert.ok(off(last, { x: 3000, y: 9000 }) < 1, JSON.stringify(last));
+  for (const y of [5850, 5900]) assert.ok(Math.abs(at(R.a, y).slot - at(R.b, y).slot) < 0.05, `${y}`);
+  // The branch counts as the same route: two of them along the street, one farther on, and two on the branch.
+  assert.deepEqual([at(R.a, 3000).n, at(R.a, 9000).n, at(R.b, 7500).n], [2, 1, 2]);
+  assert.ok(Math.abs(Math.abs(at(R.b, 7500).slot - at(S.d, 7500).slot) - 1) < 0.01);
+});
+
+test("two routes keep their order where one of them goes on along its branch", () => {
+  const branch = path([0, 0], [0, 6000], [3000, 9000]);
+  const { R, S } = linesOf({ R: { a: path([0, 0], [0, 6000], [0, 12000]), b: branch }, S: { d: branch } });
+  const before = at(R.a, 3000).slot - at(S.d, 3000).slot;
+  const after = at(R.b, 7500).slot - at(S.d, 7500).slot;
+  assert.ok(Math.abs(before - after) < 0.01, `${before} and ${after}`);
+});
+
+test("the start of a branch on its main line has no say in the order of the lanes", () => {
+  // Both start at the same place and one line of R goes straight on, so R is on the left of S all the way.
+  for (const side of [1, -1]) {
+    const mirrored = (...points) => path(...points.map(([x, y]) => [x * side, y]));
+    const { R, S } = linesOf({
+      R: {
+        a: mirrored([0, 0], [0, 2000], [0, 4000], [0, 6000], [0, 8000], [0, 10000], [0, 12000], [0, 14000]),
+        // Around a block before it turns off, on the other side.
+        b: mirrored([0, 0], [0, 5650], [60, 5650], [60, 5900], [0, 5900], [0, 6000], [3000, 6000]),
+      },
+      S: { c: mirrored([0, 0], [0, 6000], [3000, 6000]) },
+    });
+    assert.ok((at(R.a, 3000).slot - at(S.c, 3000).slot) * side > 0.9, `street ${side}`);
+    const [r, s] = [R.b.at(-1), S.c.at(-1)];
+    assert.ok((r.slot - s.slot) * side > 0.9, `branch ${side}: ${r.slot} ${s.slot}`);
+  }
+});
+
+test("a shape that leaves the main line twice has two lines, each with an id of its own", () => {
+  const { R } = linesOf({
+    R: {
+      a: line([0, 0], [0, 30000], 1500),
+      b: path([0, 0], [0, 5000], [800, 5000], [800, 7000], [0, 7000], [0, 15000], [800, 15000], [800, 17000], [0, 17000], [0, 20000]),
+    },
+  });
+  assert.deepEqual(Object.keys(R), ["a", "b", "b#2"]);
+  const span = (rows) => [Math.min(...rows.map((r) => r.y)), Math.max(...rows.map((r) => r.y))];
+  assert.ok(span(R.b)[1] < 7300 && span(R["b#2"])[0] > 14700, JSON.stringify([span(R.b), span(R["b#2"])]));
+  for (const rows of [R.b, R["b#2"]])
+    for (const end of [rows[0], rows.at(-1)]) assert.ok(Math.abs(end.x) < 1, JSON.stringify(end));
+});
+
+test("the street of the other direction has a line that ends in the lane of the main one", () => {
+  // The way back is 30 or 45 m beside the main line, and more than that in the middle. 45 m is another street. S has a lane
+  // on the main one's street.
+  for (const beside of [30, 45]) {
+    const { R } = linesOf({
+      R: {
+        a: line([0, 0], [0, 6000], 600),
+        b: path([beside, 5900], [beside, 4000], [120, 3900], [120, 2100], [beside, 2000], [beside, 100]),
+      },
+      S: { c: line([0, 0], [0, 6000]) },
+    });
+    assert.deepEqual(Object.keys(R), ["a", "b"]);
+    for (const end of [R.b[0], R.b.at(-1)]) {
+      assert.ok(Math.abs(end.x) < 1, JSON.stringify(R.b));
+      // It goes the other way, so its left is the other side.
+      assert.ok(Math.abs(at(R.a, end.y).slot) > 0.4, `${at(R.a, end.y).slot}`);
+      assert.ok(Math.abs(end.slot + at(R.a, end.y).slot) < 0.05, `${end.slot} and ${at(R.a, end.y).slot}`);
+    }
+  }
+});
+
+test("a shape beside the main one, or away from it for a block, adds no line", () => {
+  const { R } = linesOf({
+    R: {
+      a: line([0, 0], [0, 6000], 600),
+      beside: line([20, 5900], [20, 100], 50),
+      block: path([0, 0], [0, 3000], [100, 3000], [100, 3100], [0, 3100], [0, 5000]),
+      short: line([0, 1000], [0, 2000], 10),
+    },
+  });
+  assert.deepEqual(Object.keys(R), ["a"]);
+});
+
+test("the shapes of a route may come in any order, but for the first one", () => {
+  const { R } = linesOf({
+    R: { a: path([0, 0], [0, 6000], [0, 12000]), b: path([-4000, 3000], [0, 3000], [0, 6000]), c: path([0, 0], [0, 6000], [5000, 6000]) },
+  });
+  assert.deepEqual(Object.keys(R), ["a", "b", "c"]);
+  assert.ok(off(R.b[0], { x: -4000, y: 3000 }) < 1 && off(R.c.at(-1), { x: 5000, y: 6000 }) < 1);
+});
+
 test("a street wider than the reach becomes two, and no lane is used twice", () => {
   const offsets = [0, 8, 16, 24, 32, 40];
   const routes = lanesOf(
@@ -287,7 +401,7 @@ test("no part of a route is lost, wherever it turns", () => {
 });
 
 test("gtfs_lay_out_lanes takes any list, and says what is wrong with an argument", () => {
-  const points = `(SELECT list({'route': r::INTEGER, 'lon': r * 0.00001::DOUBLE, 'lat': n * 0.0002::DOUBLE} ORDER BY r, n) FROM range(3) a(r), range(50) b(n))`;
+  const points = `(SELECT list({'route': r::INTEGER, 'shape': 1, 'lon': r * 0.00001::DOUBLE, 'lat': n * 0.0002::DOUBLE} ORDER BY r, n) FROM range(3) a(r), range(50) b(n))`;
   const lanes = (list, more = "26.0, 4.0") => `gtfs_lay_out_lanes(${list}, ${more})`;
   const [row] = runSQL(`
     CREATE TABLE lists AS SELECT 1 id, ${points} points UNION ALL SELECT 2, NULL UNION ALL SELECT 3, [] UNION ALL SELECT 4, ${points};
@@ -295,20 +409,20 @@ test("gtfs_lay_out_lanes takes any list, and says what is wrong with an argument
            (SELECT count(*) FROM lists WHERE ${lanes("points")} = ${lanes(points)}) in_table,
            (SELECT ${lanes("points")} IS NULL FROM lists WHERE id = 2) of_null,
            (SELECT len(${lanes("points")}) FROM lists WHERE id = 3) empty,
-           len(${lanes(`[{'route': 1, 'lon': 0.0::DOUBLE, 'lat': 0.0::DOUBLE}]`)}) one_point,
-           len(${lanes(`[{'route': 1, 'lon': NULL::DOUBLE, 'lat': 0.0::DOUBLE}, NULL]`)}) no_points`);
+           len(${lanes(`[{'route': 1, 'shape': 1, 'lon': 0.0::DOUBLE, 'lat': 0.0::DOUBLE}]`)}) one_point,
+           len(${lanes(`[{'route': 1, 'shape': 1, 'lon': NULL::DOUBLE, 'lat': 0.0::DOUBLE}, NULL]`)}) no_points`);
   assert.deepEqual(row, { sliced: true, in_table: 2, of_null: true, empty: 0, one_point: 0, no_points: 0 });
   assert.throws(() => runSQL(`SELECT ${lanes(points, "0.0, 4.0")}`), /reach_meters must be above 0/);
   assert.throws(() => runSQL(`SELECT ${lanes(points, "26.0, -1.0")}`), /simplify_meters 0 or more/);
   // The points of a route may come in several pieces.
   const [{ mixed }] = runSQL(`
-    WITH p AS (SELECT r, n, {'route': r::INTEGER, 'lon': r * 0.00001::DOUBLE, 'lat': n * 0.0002::DOUBLE} point FROM range(3) a(r), range(50) b(n))
+    WITH p AS (SELECT r, n, {'route': r::INTEGER, 'shape': 1, 'lon': r * 0.00001::DOUBLE, 'lat': n * 0.0002::DOUBLE} point FROM range(3) a(r), range(50) b(n))
     SELECT ${lanes("(SELECT list(point ORDER BY r, n) FROM p)")} = ${lanes("(SELECT list(point ORDER BY n, r) FROM p)")} mixed`);
   assert.equal(mixed, true);
 });
 
 test("a wrong argument is an error of the query, not of the database", () => {
-  const points = `[{'route': 1, 'lon': 0.0::DOUBLE, 'lat': 0.0::DOUBLE}, {'route': 1, 'lon': 0.0::DOUBLE, 'lat': 0.01::DOUBLE}]`;
+  const points = `[{'route': 1, 'shape': 1, 'lon': 0.0::DOUBLE, 'lat': 0.0::DOUBLE}, {'route': 1, 'shape': 1, 'lon': 0.0::DOUBLE, 'lat': 0.01::DOUBLE}]`;
   assert.throws(
     () => runSQL(`SELECT gtfs_lay_out_lanes(${points}, reach, 4.0) FROM (VALUES (26.0::DOUBLE), (-1.0)) t(reach)`),
     (error) => /Invalid Input Error/.test(error.message) && !/INTERNAL|invalidated/.test(error.message),
@@ -382,7 +496,7 @@ test("a street before or after a crossing of more than 50 km is drawn", () => {
 /** The vertices of routes given as meters east and north, laid out with the detail that buses have. */
 const laidOut = (routes, where = "true") =>
   runSQL(`
-    CREATE TABLE points AS SELECT list({'route': r, 'lon': x / 111320, 'lat': 0.01 + y / 111320} ORDER BY r, n) points
+    CREATE TABLE points AS SELECT list({'route': r, 'shape': 1, 'lon': x / 111320, 'lat': 0.01 + y / 111320} ORDER BY r, n) points
     FROM (VALUES ${Object.entries(routes).flatMap(([r, points]) => points.map(([x, y], n) => `(${r}, ${n}, ${x}, ${y})`))}) t(r, n, x, y);
     SELECT l.route r, l.lon * 111320 x, l.slot, l.band_count n FROM (SELECT unnest(gtfs_lay_out_lanes(points, 26.0, 4.0)) l FROM points) WHERE ${where}`);
 
@@ -406,7 +520,7 @@ test("a long straight street has no vertices between its ends", () => {
 test("a straight street of 200 km is one street, however many points it has", () => {
   // One of the routes is shorter, and the points of the others are at different places.
   const rows = runSQL(`
-    CREATE TABLE points AS SELECT list({'route': r, 'lon': n * m / 111320, 'lat': 0.01} ORDER BY r, n) points
+    CREATE TABLE points AS SELECT list({'route': r, 'shape': 1, 'lon': n * m / 111320, 'lat': 0.01} ORDER BY r, n) points
     FROM (VALUES (1, 25), (2, 40), (3, 25)) t(r, m), LATERAL (SELECT unnest(range(if(r = 3, 2000, 200000 // m + 1))) n);
     SELECT l.route r, l.lon * 111320 x, l.slot, l.band_count FROM (SELECT unnest(gtfs_lay_out_lanes(points, 26.0, 4.0)) l FROM points)`);
   for (const [route, end] of [[1, 200000], [2, 200000], [3, 49975]]) {
@@ -419,7 +533,7 @@ test("a straight street of 200 km is one street, however many points it has", ()
 test("a long straight route is drawn from end to end where another one comes and goes", () => {
   // Two straight streets of 105 km, 60 m apart, and a route that changes between them every 150 m.
   const rows = runSQL(`
-    CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'lon': x / 111320, 'lat': 0.01 + y / 111320} ORDER BY r, n) points FROM (
+    CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'shape': 1, 'lon': x / 111320, 'lat': 0.01 + y / 111320} ORDER BY r, n) points FROM (
       SELECT r, n, n * 25 x, (r - 1) * 60 y FROM range(1, 3) t(r), range(4201) s(n)
       UNION ALL SELECT 3, n, n // 2 * 150 + n % 2 * 100, n // 2 % 2 * 60 FROM range(1400) s(n));
     SELECT l.route r, min(l.lon) * 111320 low, max(l.lon) * 111320 high, max(l.band_count) most
@@ -430,7 +544,7 @@ test("a long straight route is drawn from end to end where another one comes and
 
 test("a route that only goes back and forth over a meter is a line or nothing", () => {
   const [{ n }] = runSQL(`
-    SELECT len(gtfs_lay_out_lanes(list({'route': 1, 'lon': n % 2 / 111320, 'lat': 0.01} ORDER BY n), 26.0, 4.0)) n FROM range(1000) t(n)`);
+    SELECT len(gtfs_lay_out_lanes(list({'route': 1, 'shape': 1, 'lon': n % 2 / 111320, 'lat': 0.01} ORDER BY n), 26.0, 4.0)) n FROM range(1000) t(n)`);
   assert.notEqual(n, 1);
 });
 
@@ -443,7 +557,7 @@ for (const [name, x, y, count, off] of [
   test(`a route that ${name} takes no longer than others`, () => {
     const start = performance.now();
     const [row] = runSQL(`
-      CREATE TABLE points AS SELECT list({'route': 1, 'lon': (${x}) / 111320, 'lat': (${y}) / 111320} ORDER BY n) points FROM range(${count}) t(n);
+      CREATE TABLE points AS SELECT list({'route': 1, 'shape': 1, 'lon': (${x}) / 111320, 'lat': (${y}) / 111320} ORDER BY n) points FROM range(${count}) t(n);
       SELECT count(*) n, max(${off}) meters_off
       FROM (SELECT l.lon * 111320 x, l.lat * 111320 y FROM (SELECT unnest(gtfs_lay_out_lanes(points, 26.0, 4.0)) l FROM points))`);
     assert.ok(row.n > 600 && row.meters_off < 45, JSON.stringify(row));
@@ -456,7 +570,7 @@ test("a street with thousands of routes has a lane for each, in the order they c
   // All of them come along one street, and every second one turns off to the other side.
   const lanes = (routes) =>
     runSQL(`
-      CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'lon': p[1] / 111320, 'lat': p[2] / 111320} ORDER BY r, n) points
+      CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'shape': 1, 'lon': p[1] / 111320, 'lat': p[2] / 111320} ORDER BY r, n) points
       FROM range(${routes}) t(r), range(3) s(n), LATERAL (SELECT [[0, 0], [1000, 0], [1000, if(r % 2 = 0, 300, -300)]][n + 1] p);
       SELECT l.route r, l.slot, l.bundle FROM (SELECT unnest(gtfs_lay_out_lanes(points, 26.0, 4.0)) l FROM points)
       WHERE l.vertex = 1 ORDER BY l.slot DESC`);
@@ -479,7 +593,7 @@ for (const [name, count, points] of [
 ])
   test(`routes do not change places on a street with too many of them that ${name}`, () => {
     const rows = runSQL(`
-      CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'lon': p[1] / 111320, 'lat': p[2] / 111320} ORDER BY r, n) points
+      CREATE TABLE points AS SELECT list({'route': r::INTEGER, 'shape': 1, 'lon': p[1] / 111320, 'lat': p[2] / 111320} ORDER BY r, n) points
       FROM (SELECT r, unnest(${points}) p, generate_subscripts(${points}, 1) n FROM range(${count}) t(r));
       SELECT l.route r, l.lon * 111320 x, l.lat * 111320 y, l.slot, l.band_count FROM (SELECT unnest(gtfs_lay_out_lanes(points, 26.0, 4.0)) l FROM points)`);
     assert.equal(new Set(rows.map((v) => v.r)).size, count);
@@ -536,7 +650,7 @@ test("a street that crosses the 180th meridian is one street", () => {
   const list = (route, shift) =>
     Array.from({ length: 41 }, (_, i) => {
       const lon = 179.99 + i * 0.0005;
-      return `{'route': ${route}, 'lon': ${lon > 180 && route === 1 ? lon - 360 : lon}::DOUBLE, 'lat': ${shift}::DOUBLE}`;
+      return `{'route': ${route}, 'shape': 1, 'lon': ${lon > 180 && route === 1 ? lon - 360 : lon}::DOUBLE, 'lat': ${shift}::DOUBLE}`;
     });
   const rows = runSQL(`
     SELECT unnest(gtfs_lay_out_lanes([${[...list(1, 0), ...list(2, 0.00004)].join(",")}], 26.0, 4.0), recursive := true)`);
