@@ -206,6 +206,11 @@ test("a branch does not go back and forth where it starts at a terminal of the m
     ["different ways from one terminal", [[0, -30], [0, 10], [-6000, 10]], [[0, -30], [0, 10], [3000, 10], [6000, 2000]]],
     ["the same way at first", [[0, 10], [-6000, 10]], [[0, 10], [-150, 10], [-150, 3000], [-150, 5000]]],
     ["where the main line turns back", [[-6000, 10], [100, 10], [100, 40], [40, 40]], [[0, 10], [0, -3000], [3000, -3000]]],
+    [
+      "where the main line comes round a block",
+      [[-500, -60], [40, -60], [40, -10], [5, 15], [20, 80], [20, 3000]],
+      [[3000, 180], [50, 8], [0, 0], [-60, -66], [-500, -66]],
+    ],
   ];
   for (const [name, main, branch] of cases)
     for (const stops of [branch, branch.toReversed()]) {

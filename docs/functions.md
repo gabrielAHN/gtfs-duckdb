@@ -263,9 +263,12 @@ for 300 m or more, it has another line there, for a branch or for the street of 
 other direction. That line starts a few hundred meters before the place where it
 leaves the others, on top of them and in the same lane, so that there is no gap. A
 shape that itself starts or ends within 50 m of one of them goes on along it for
-that, or back along it if it ends there, but not past a place where it turns back.
-Just before the two part, they can be in different lanes for a short stretch, as each
-changes to the lane it goes on in. The shapes with the most trips come first.
+that, or back along it if it ends there, as long as that does not turn back over the
+way it came. Where both leave one terminal along the same street, up to 50 m of that
+street are only in the other line. Near its ends the line does not go back and forth
+where the shape does not, unless another line of the route does so there. Just before
+the two part, they can be in different lanes for a short stretch, as each changes to
+the lane it goes on in. The shapes with the most trips come first.
 
 The two-phase pipeline stages into `RouteShapeLanesTable` (the lines and their
 lanes) and finishes into `RouteShapeBandsTable` (the same with the name and colors
