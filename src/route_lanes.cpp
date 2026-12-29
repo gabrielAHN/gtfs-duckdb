@@ -71,6 +71,7 @@ constexpr double SHORTEST_BRANCH = 300;
 constexpr double BRANCH_BREAK = 150;
 constexpr double BRANCH_START = 200;
 constexpr double BRANCH_SEARCH = 1000;
+constexpr double BRANCH_GAP = 150;
 // Lines of a route that are this close are on the same street.
 constexpr double SAME_STREET = 10;
 // From this many meters to go over on, two lines of a route are not in the same lane: a meter beside it takes 3, and a
@@ -733,6 +734,9 @@ struct Route {
 	//! Whether it starts, or ends, on another line of the same route.
 	bool leaves_first;
 	bool leaves_last;
+	//! The next BRANCH_GAP meters of its shape: before its first point, going back, and after its last one.
+	std::vector<Vec> before;
+	std::vector<Vec> after;
 };
 
 struct Street {
@@ -957,7 +961,7 @@ public:
 				}
 			}
 			if (route.leaves_first || route.leaves_last) {
-				DropFolds(line.vertices, route.path, lines);
+				DropFolds(line.vertices, route, lines);
 			}
 			lines.push_back(std::move(line));
 		}
@@ -1107,6 +1111,13 @@ private:
 				}
 				branch.leaves_first = part.first > 0;
 				branch.leaves_last = part.second + 1 < path.size();
+				for (size_t i = part.first; i-- > 0 && path[part.first].at - path[i].at <= BRANCH_GAP;) {
+					branch.before.push_back(path[i].p);
+				}
+				for (size_t i = part.second + 1; i < path.size() && path[i].at - path[part.second].at <= BRANCH_GAP;
+				     i++) {
+					branch.after.push_back(path[i].p);
+				}
 				// A shape that starts or ends on another line, or on the other side of its street, goes on along it, so
 				// that it gets into its lane.
 				if (!branch.leaves_first && away.front() <= BRANCH_REACH) {
@@ -3263,6 +3274,46 @@ private:
 		return i > 0 && i + 1 < line.size() && StraightAt(&line[i - 1].p, line[i].p, &line[i + 1].p) < BACK;
 	}
 
+	//! A place where a line turns back, and how many lanes its two ways are beside the street on average.
+	struct Fold {
+		Vec p;
+		Vec in;
+		Vec out;
+	};
+
+	static Vec Beside(Vec from, Vec to, double slot) {
+		const Vec way = Unit(to - from);
+		return Vec(-way.y, way.x) * slot;
+	}
+
+	static Fold FoldAt(const std::vector<LaneVertex> &vertices, const std::vector<Spot> &line, size_t i) {
+		const double in = (vertices[line[i - 1].last].slot + vertices[line[i].first].slot) / 2;
+		const double out = (vertices[line[i].last].slot + vertices[line[i + 1].first].slot) / 2;
+		return {line[i].p, Beside(line[i - 1].p, line[i].p, in), Beside(line[i].p, line[i + 1].p, out)};
+	}
+
+	//! Whether two lines turn back at the same place and in the same lanes, in either way.
+	static bool IsSame(const Fold &a, const Fold &b) {
+		constexpr double NEAR = 5;
+		constexpr double LANE = 0.75;
+		return Distance(a.p, b.p) < NEAR && std::min(std::max(Distance(a.in, b.in), Distance(a.out, b.out)),
+		                                             std::max(Distance(a.in, b.out), Distance(a.out, b.in))) < LANE;
+	}
+
+	//! The path of a branch, with the next meters of its shape before and after it.
+	static Path WithEnds(const Route &route) {
+		Path path;
+		for (size_t i = route.before.size(); i-- > 0;) {
+			path.push_back(PathPoint(route.before[i], 0));
+		}
+		path.insert(path.end(), route.path.begin(), route.path.end());
+		for (const auto &p : route.after) {
+			path.push_back(PathPoint(p, 0));
+		}
+		Measure(path);
+		return path;
+	}
+
 	//! Whether a path turns back near a place.
 	static bool TurnsBack(const Path &path, Vec place) {
 		constexpr double NEAR = 40;
@@ -3280,62 +3331,183 @@ private:
 		});
 	}
 
+	//! What is around a place where a branch turns back: its line there, and the parts of its path that have no other
+	//! line of the route.
+	struct Around {
+		const std::vector<Spot> &line;
+		const std::vector<std::vector<Spot>> &beside;
+		const Path &path;
+		size_t fold;
+		std::vector<Vec> alone;
+	};
+
+	static double DistanceTo(Vec p, const std::vector<Spot> &line, size_t first, size_t last) {
+		double least = INF;
+		for (size_t i = first; i < last; i++) {
+			least = std::min(least, DistanceToSegment(p, line[i].p, line[i + 1].p));
+		}
+		return least;
+	}
+
+	static double DistanceToOthers(Vec p, const std::vector<std::vector<Spot>> &beside) {
+		double least = INF;
+		for (const auto &other : beside) {
+			least = std::min(least, DistanceTo(p, other, 0, other.empty() ? 0 : other.size() - 1));
+		}
+		return least;
+	}
+
+	static double DistanceToPath(Vec p, const Path &path) {
+		double least = INF;
+		for (size_t i = 0; i + 1 < path.size(); i++) {
+			least = std::min(least, DistanceToSegment(p, path[i].p, path[i + 1].p));
+		}
+		return least;
+	}
+
 	//! Takes out the places near the ends of a branch where its line goes back and forth, but its own path does not and
 	//! no other line of the route does: the way over to another line, or to the next street, can go too far. The line
-	//! goes straight on past such a place, over the shortest way that does not turn back.
-	void DropFolds(std::vector<LaneVertex> &branch, const Path &path, const std::vector<LaneLine> &lines) const {
+	//! goes straight on past such a place where that leaves out no street, and else along its own path.
+	void DropFolds(std::vector<LaneVertex> &branch, const Route &route, const std::vector<LaneLine> &lines) const {
 		constexpr double FARTHEST = 400;
-		constexpr double SAME = 5;
+		constexpr int MOST_ADDED = 10;
+		const Path path = WithEnds(route);
 		if (path.size() < 2) {
 			return;
 		}
-		std::vector<Vec> shared;
-		bool looked = false;
+		std::vector<std::vector<Spot>> beside;
+		std::vector<Fold> shared;
+		// How often places were added: these could turn back again, and that without end.
+		int added = 0;
 		std::vector<Spot> line = SpotsOf(branch);
 		for (size_t i = 1; i + 1 < line.size(); i++) {
 			const Spot fold = line[i];
 			if (!IsFold(line, i) || std::min(fold.at, line.back().at - fold.at) > FARTHEST || TurnsBack(path, fold.p)) {
 				continue;
 			}
-			for (size_t l = 0; l < lines.size() && !looked; l++) {
-				const auto other = SpotsOf(lines[l].vertices);
-				for (size_t k = 1; k + 1 < other.size(); k++) {
-					if (IsFold(other, k)) {
-						shared.push_back(other[k].p);
+			for (size_t l = beside.size(); l < lines.size(); l++) {
+				beside.push_back(SpotsOf(lines[l].vertices));
+				for (size_t k = 1; k + 1 < beside[l].size(); k++) {
+					if (IsFold(beside[l], k)) {
+						shared.push_back(FoldAt(lines[l].vertices, beside[l], k));
 					}
 				}
 			}
-			looked = true;
-			size_t from = 0;
-			size_t to = 0;
-			if (std::any_of(shared.begin(), shared.end(), [&](Vec p) { return Distance(p, fold.p) < SAME; }) ||
-			    !WayPast(line, i, path, from, to)) {
+			const Fold own = FoldAt(branch, line, i);
+			if (std::any_of(shared.begin(), shared.end(), [&](const Fold &other) { return IsSame(own, other); })) {
 				continue;
 			}
-			DropBetween(branch, line, from, to);
+			Around around = {line, beside, path, i, std::vector<Vec>()};
+			FindAlone(around);
+			size_t from = 0;
+			size_t to = 0;
+			Path way;
+			if (WayPast(around, true, from, to)) {
+				DropBetween(branch, line, from, to);
+				KeepEnds(branch, line);
+			} else if (added < MOST_ADDED && (OwnWay(around, 4, from, to, way) || OwnWay(around, 12, from, to, way) ||
+			                                  OwnWay(around, 25, from, to, way))) {
+				added++;
+				PutBetween(branch, line, from, to, way);
+				KeepEnds(branch, line);
+			} else if (added < MOST_ADDED &&
+			           (EndAt(branch, around, true, lines) || EndAt(branch, around, false, lines))) {
+				added++;
+			} else if (WayPast(around, false, from, to)) {
+				DropBetween(branch, line, from, to);
+				KeepEnds(branch, line);
+			} else {
+				continue;
+			}
 			line = SpotsOf(branch);
 			// Another one can be next to it.
 			i = 0;
 		}
 	}
 
-	//! The places before and after a fold between which a line can go straight.
-	static bool WayPast(const std::vector<Spot> &line, size_t fold, const Path &path, size_t &from, size_t &to) {
-		constexpr double LONGEST = 120;
-		constexpr double ASIDE = 40;
-		constexpr double BACK = -0.2;
-		const auto is_near = [&](Vec p, size_t a, size_t b) {
-			for (size_t i = a; i < b; i++) {
-				if (DistanceToSegment(p, line[i].p, line[i + 1].p) < ASIDE) {
-					return true;
+	static constexpr double LongestPast() {
+		return 120;
+	}
+
+	//! Samples of the path that have the line of the branch next to them, and no other one.
+	static void FindAlone(Around &around) {
+		constexpr double STEP = 5;
+		const auto &line = around.line;
+		size_t first = around.fold;
+		size_t last = around.fold;
+		while (first > 0 && line[around.fold].at - line[first].at <= LongestPast()) {
+			first--;
+		}
+		while (last + 1 < line.size() && line[last].at - line[around.fold].at <= LongestPast()) {
+			last++;
+		}
+		for (size_t i = 0; i + 1 < around.path.size(); i++) {
+			const Vec a = around.path[i].p;
+			const Vec b = around.path[i + 1].p;
+			const double length = Distance(a, b);
+			if (length > LONGEST_LEG || DistanceToSegment(line[around.fold].p, a, b) > 2 * LongestPast()) {
+				continue;
+			}
+			const int steps = static_cast<int>(std::ceil(length / STEP));
+			for (int k = 0; k < steps; k++) {
+				const Vec p = Mix(a, b, (k + 0.5) / steps);
+				if (DistanceTo(p, line, first, last) <= BesideLine() &&
+				    DistanceToOthers(p, around.beside) > BesideLine()) {
+					around.alone.push_back(p);
 				}
 			}
-			return std::any_of(path.begin(), path.end(),
-			                   [&](const PathPoint &point) { return Distance(point.p, p) < ASIDE; });
+		}
+	}
+
+	static constexpr double BesideLine() {
+		return 15;
+	}
+
+	//! Whether a line that goes from a to b by these places, and not by what is between them, still has all of the
+	//! path.
+	static bool KeepsPath(const Around &around, size_t a, size_t b, const Path &way) {
+		constexpr size_t MOST = 1;
+		const auto &line = around.line;
+		size_t lost = 0;
+		for (const auto &p : around.alone) {
+			double least = std::min(DistanceTo(p, line, 0, a), DistanceTo(p, line, b, line.size() - 1));
+			Vec from = line[a].p;
+			for (const auto &point : way) {
+				least = std::min(least, DistanceToSegment(p, from, point.p));
+				from = point.p;
+			}
+			lost += std::min(least, DistanceToSegment(p, from, line[b].p)) > BesideLine();
+			if (lost > MOST) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	//! The places before and after a fold between which a line can go straight. If `close`, it stays next to the path
+	//! or another line of the route.
+	static bool WayPast(const Around &around, bool close, size_t &from, size_t &to) {
+		constexpr double ASIDE = 40;
+		constexpr double CLOSE = 10;
+		constexpr double BACK = -0.2;
+		const auto &line = around.line;
+		const size_t fold = around.fold;
+		const auto is_near = [&](size_t a, size_t b) {
+			if (!close) {
+				const Vec p = Mix(line[a].p, line[b].p, 0.5);
+				return DistanceTo(p, line, a, b) < ASIDE || DistanceToPath(p, around.path) < ASIDE;
+			}
+			for (const double t : {0.2, 0.35, 0.5, 0.65, 0.8}) {
+				const Vec p = Mix(line[a].p, line[b].p, t);
+				if (DistanceToPath(p, around.path) > CLOSE && DistanceToOthers(p, around.beside) > CLOSE) {
+					return false;
+				}
+			}
+			return true;
 		};
 		// It can turn back where the path does.
 		const auto goes_on = [&](const Vec *before, Vec p, const Vec *after) {
-			return StraightAt(before, p, after) >= BACK || TurnsBack(path, p);
+			return StraightAt(before, p, after) >= BACK || TurnsBack(around.path, p);
 		};
 		double least = INF;
 		for (size_t a = fold; a-- > 0;) {
@@ -3346,20 +3518,300 @@ private:
 				const Vec q = line[b].p;
 				const bool same = Distance(p, q) < SAME_PLACE;
 				if (line[b].at - line[a].at < least && (before || after) && goes_on(before, p, same ? after : &q) &&
-				    (same || goes_on(&p, q, after)) && is_near(Mix(p, q, 0.5), a, b)) {
+				    (same || goes_on(&p, q, after)) && is_near(a, b) && KeepsPath(around, a, b, Path())) {
 					least = line[b].at - line[a].at;
 					from = a;
 					to = b;
 				}
-				if (line[b].at - line[fold].at > LONGEST) {
+				if (line[b].at - line[fold].at > LongestPast()) {
 					break;
 				}
 			}
-			if (line[fold].at - line[a].at > LONGEST) {
+			if (line[fold].at - line[a].at > LongestPast()) {
 				break;
 			}
 		}
 		return least < INF;
+	}
+
+	//! Ends a branch where it turns back, if it can go on from there to another line of the route along its own shape
+	//! and that leaves out no street. False, and nothing changes, if it can not.
+	bool EndAt(std::vector<LaneVertex> &branch, const Around &around, bool first,
+	           const std::vector<LaneLine> &lines) const {
+		constexpr double BACK = -0.35;
+		constexpr double LONGEST = 250;
+		const auto &line = around.line;
+		const Spot &fold = line[around.fold];
+		if ((first ? fold.at : line.back().at - fold.at) > LongestPast()) {
+			return false;
+		}
+		std::vector<LaneVertex> rest(branch);
+		Path path(around.path);
+		if (first) {
+			rest.erase(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(fold.last));
+			std::reverse(rest.begin(), rest.end());
+			std::reverse(path.begin(), path.end());
+		} else {
+			rest.resize(fold.first + 1);
+		}
+		size_t nearest = path.size() - 1;
+		for (size_t i = path.size(); i-- > 0 && std::abs(path[i].at - path.back().at) <= LONGEST;) {
+			nearest = Distance(path[i].p, fold.p) < Distance(path[nearest].p, fold.p) ? i : nearest;
+		}
+		std::vector<Vec> shape;
+		for (size_t i = nearest + 1; i < path.size(); i++) {
+			if (Distance(path[i].p, fold.p) > SAMPLE_STEP) {
+				shape.push_back(path[i].p);
+			}
+		}
+		if (!GoToLine(rest, first ? -1 : 1, shape, lines)) {
+			return false;
+		}
+		if (first) {
+			std::reverse(rest.begin(), rest.end());
+		}
+		const std::vector<Spot> now = SpotsOf(rest);
+		if (now.size() < 2) {
+			return false;
+		}
+		size_t lost = 0;
+		for (const auto &p : around.alone) {
+			lost += DistanceTo(p, now, 0, now.size() - 1) > BesideLine();
+		}
+		for (size_t i = 1; i + 1 < now.size(); i++) {
+			if (Distance(now[i].p, fold.p) < SAME_PLACE && StraightAt(&now[i - 1].p, now[i].p, &now[i + 1].p) < BACK) {
+				return false;
+			}
+		}
+		if (lost > 1) {
+			return false;
+		}
+		branch.swap(rest);
+		return true;
+	}
+
+	//! Lets a branch go on along its own shape up to another line of the route, and into the lane of that line if both
+	//! go the same way there. `turned` is -1 if the branch is given the other way round. False if it gets to none.
+	bool GoToLine(std::vector<LaneVertex> &branch, double turned, const std::vector<Vec> &shape,
+	              const std::vector<LaneLine> &lines) const {
+		constexpr double PARALLEL = 0.7;
+		constexpr double BEYOND = 10;
+		const LaneVertex last = branch.back();
+		std::vector<Vec> places(1, PlaceOf(last));
+		std::vector<Vec> found;
+		LaneVertex end = last;
+		// A little farther along the other line, so that the last leg goes just as that line does.
+		LaneVertex beyond = last;
+		bool parallel = false;
+		for (size_t i = 0; i < shape.size() && !parallel; i++) {
+			const Vec heading = Unit(shape[i] - places.back());
+			double least = SAME_STREET;
+			bool meets = false;
+			places.push_back(shape[i]);
+			for (const auto &other : lines) {
+				for (size_t k = 0; k + 1 < other.vertices.size(); k++) {
+					const Vec a = PlaceOf(other.vertices[k]);
+					const Vec leg = PlaceOf(other.vertices[k + 1]) - a;
+					const double square = Dot(leg, leg);
+					const double t = square > 0 ? Clamp(Dot(shape[i] - a, leg) / square, 0, 1) : 0;
+					const double distance = Distance(shape[i], a + leg * t);
+					const double same = Dot(heading, Unit(leg));
+					const bool along = square > 0 && std::abs(same) >= PARALLEL;
+					// The first place where they meet, if they go the same way nowhere.
+					if (!(square > 0) || distance > least || (!along && (parallel || !found.empty()))) {
+						continue;
+					}
+					least = distance;
+					parallel = along;
+					meets = true;
+					end = other.vertices[k];
+					end.slot += (other.vertices[k + 1].slot - end.slot) * t;
+					end.slot = along ? turned * (same < 0 ? -1 : 1) * end.slot : last.slot;
+					const LaneVertex place = VertexAt(a + leg * t);
+					end.lon = place.lon;
+					end.lat = place.lat;
+					beyond = end;
+					if (along) {
+						const double u = Clamp(t + (same < 0 ? -1 : 1) * BEYOND / std::sqrt(square), 0, 1);
+						const LaneVertex next = VertexAt(a + leg * u);
+						beyond.lon = next.lon;
+						beyond.lat = next.lat;
+						beyond.slot =
+						    other.vertices[k].slot + (other.vertices[k + 1].slot - other.vertices[k].slot) * u;
+						beyond.slot *= turned * (same < 0 ? -1 : 1);
+					}
+				}
+			}
+			if (meets) {
+				found = places;
+			}
+		}
+		if (found.empty()) {
+			return false;
+		}
+		places = found;
+		places.back() = PlaceOf(end);
+		places = Simplify(places, options.simplify_meters);
+		double length = 0;
+		for (size_t i = 1; i < places.size(); i++) {
+			length += Distance(places[i - 1], places[i]);
+		}
+		double at = 0;
+		for (size_t i = 1; i < places.size(); i++) {
+			at += Distance(places[i - 1], places[i]);
+			const double t = length > 0 ? at / length : 1;
+			LaneVertex vertex = i + 1 < places.size() ? last : end;
+			vertex.lon = VertexAt(places[i]).lon;
+			vertex.lat = VertexAt(places[i]).lat;
+			vertex.slot = last.slot + (end.slot - last.slot) * t;
+			vertex.bundle = last.bundle + (end.bundle - last.bundle) * t;
+			vertex.turn_radius = std::min(last.turn_radius, end.turn_radius);
+			branch.push_back(vertex);
+		}
+		if (Distance(PlaceOf(beyond), PlaceOf(end)) > SAME_PLACE) {
+			branch.push_back(beyond);
+		}
+		return true;
+	}
+
+	//! The places before and after a fold between which a line can follow its own path, and that part of the path.
+	bool OwnWay(const Around &around, double reach, size_t &from, size_t &to, Path &way) const {
+		constexpr double BACK = -0.35;
+		constexpr double LONGEST = 250;
+		const auto &line = around.line;
+		const size_t fold = around.fold;
+		const auto &path = around.path;
+		// Where the path passes a place: once for each time that it does.
+		const auto passes = [&](Vec p) {
+			std::vector<double> at;
+			double least = INF;
+			for (size_t i = 0; i + 1 < path.size(); i++) {
+				const Vec leg = path[i + 1].p - path[i].p;
+				const double square = Dot(leg, leg);
+				const double t = square > 0 ? Clamp(Dot(p - path[i].p, leg) / square, 0, 1) : 0;
+				const double distance = Distance(p, path[i].p + leg * t);
+				const double here = path[i].at + (path[i + 1].at - path[i].at) * t;
+				if (distance > reach) {
+					least = INF;
+				} else if (!(least < INF)) {
+					at.push_back(here);
+					least = distance;
+				} else if (distance < least) {
+					at.back() = here;
+					least = distance;
+				}
+			}
+			return at;
+		};
+		double least = INF;
+		for (size_t a = fold; a-- > 0 && line[fold].at - line[a].at <= LongestPast();) {
+			const auto starts = passes(line[a].p);
+			for (size_t b = fold + 1; b < line.size() && line[b].at - line[fold].at <= LongestPast(); b++) {
+				if (starts.empty() || line[b].at - line[a].at >= least) {
+					continue;
+				}
+				for (const double end : passes(line[b].p)) {
+					for (const double start : starts) {
+						if (end - start < 1 || end - start > LONGEST) {
+							continue;
+						}
+						Path part = PartOf(path, start, end);
+						std::vector<Vec> all;
+						if (a) {
+							all.push_back(line[a - 1].p);
+						}
+						all.push_back(line[a].p);
+						for (const auto &point : part) {
+							all.push_back(point.p);
+						}
+						all.push_back(line[b].p);
+						if (b + 1 < line.size()) {
+							all.push_back(line[b + 1].p);
+						}
+						bool straight = true;
+						for (size_t k = 1; k + 1 < all.size(); k++) {
+							straight = straight && StraightAt(&all[k - 1], all[k], &all[k + 1]) >= BACK;
+						}
+						if (straight && KeepsPath(around, a, b, part)) {
+							least = line[b].at - line[a].at;
+							from = a;
+							to = b;
+							way = part;
+						}
+					}
+				}
+			}
+		}
+		return least < INF;
+	}
+
+	//! The points of a path between two places on it, without those too close to these to have a direction of their
+	//! own.
+	Path PartOf(const Path &path, double start, double end) const {
+		constexpr double CLOSE = 4;
+		Path part;
+		for (const auto &point : path) {
+			if (point.at > start + CLOSE && point.at < end - CLOSE && (part.empty() || point.at - part.back().at > 1)) {
+				part.push_back(point);
+			}
+		}
+		return part.size() > 2 ? Simplify(part, std::max(0.5, options.simplify_meters / 4)) : part;
+	}
+
+	//! Puts a part of the path of a branch between two places of its line. The lane changes along it.
+	void PutBetween(std::vector<LaneVertex> &branch, const std::vector<Spot> &line, size_t from, size_t to,
+	                const Path &way) const {
+		const LaneVertex start = branch[line[from].last];
+		const LaneVertex end = branch[line[to].first];
+		std::vector<LaneVertex> part;
+		std::vector<Vec> places(1, line[from].p);
+		for (const auto &point : way) {
+			places.push_back(point.p);
+		}
+		places.push_back(line[to].p);
+		double length = 0;
+		for (size_t i = 1; i < places.size(); i++) {
+			length += Distance(places[i - 1], places[i]);
+		}
+		double at = 0;
+		for (size_t i = 1; i + 1 < places.size(); i++) {
+			const Vec into = places[i] - places[i - 1];
+			const Vec out_of = places[i + 1] - places[i];
+			at += Length(into);
+			const double t = at / length;
+			const LaneVertex place = VertexAt(places[i]);
+			LaneVertex vertex = t < 0.5 ? start : end;
+			vertex.lon = place.lon;
+			vertex.lat = place.lat;
+			vertex.slot = start.slot + (end.slot - start.slot) * t;
+			vertex.bundle = start.bundle + (end.bundle - start.bundle) * t;
+			const double bend = std::tan(std::abs(Turn(into, out_of)) / 2);
+			const double room = bend > 0.01 ? std::min(Length(into), Length(out_of)) / 2 / bend : NO_FOLD;
+			vertex.turn_radius = std::min(std::min(start.turn_radius, end.turn_radius), room);
+			part.push_back(vertex);
+		}
+		const auto first = branch.begin() + static_cast<std::ptrdiff_t>(line[from].last) + 1;
+		branch.insert(branch.erase(first, branch.begin() + static_cast<std::ptrdiff_t>(line[to].first)), part.begin(),
+		              part.end());
+	}
+
+	//! Lanes are to the left of the way of a line. If its first or last leg goes another way than it did, the line
+	//! still ends where it did.
+	void KeepEnds(std::vector<LaneVertex> &branch, const std::vector<Spot> &line) const {
+		const std::vector<Spot> now = SpotsOf(branch);
+		if (now.size() < 2) {
+			return;
+		}
+		const size_t n = line.size();
+		const size_t m = now.size();
+		const double first = Dot(Unit(line[1].p - line[0].p), Unit(now[1].p - now[0].p));
+		const double last = Dot(Unit(line[n - 1].p - line[n - 2].p), Unit(now[m - 1].p - now[m - 2].p));
+		for (size_t i = now[0].first; i <= now[0].last; i++) {
+			branch[i].slot *= first;
+		}
+		for (size_t i = now[m - 1].first; i <= now[m - 1].last; i++) {
+			branch[i].slot *= last;
+		}
 	}
 
 	//! Takes out what is between two places of a line. Where it is not at a corner any more it has one vertex, so that

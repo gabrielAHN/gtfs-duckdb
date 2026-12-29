@@ -209,7 +209,7 @@ test("a branch does not go back and forth where it starts at a terminal of the m
     [
       "where the main line comes round a block",
       [[-500, -60], [40, -60], [40, -10], [5, 15], [20, 80], [20, 3000]],
-      [[3000, 180], [50, 8], [0, 0], [-60, -66], [-500, -66]],
+      [[-500, -66], [-60, -66], [0, 0], [50, 8], [3000, 180]],
     ],
   ];
   for (const [name, main, branch] of cases)
@@ -231,6 +231,67 @@ test("a branch does not go back and forth where it starts at a terminal of the m
       const same = Math.sign(way.x * near.way.x + way.y * near.way.y);
       assert.ok(Math.abs(slot - same * near.slot) < 0.1, `${name}: ${slot} and ${same * near.slot}`);
     }
+});
+
+test("the end of a branch keeps its own streets and goes the way of its shape", () => {
+  // Real places, cut down to a few corners. The way over to the main line went back and forth there.
+  const towns = [
+    [
+      "round a loop",
+      [[-160, 560], [-160, 680], [-200, 680]],
+      [[-80, 920], [-80, 960], [-120, 960], [-120, 720], [-200, 720], [-200, 680]],
+      [],
+    ],
+    [
+      "past a street next to its own",
+      [[-120, 0], [-160, 480]],
+      [[-240, -40], [-200, 120], [-200, 200], [-240, 200], [-240, 160], [-120, 40]],
+      [[-240, 160], [-240, 280]],
+    ],
+    [
+      "twice round a block",
+      [[0, 40], [-200, 40]],
+      [[0, 280], [0, 360], [-40, 360], [-40, 320], [0, 320], [0, 360], [-40, 360], [-40, 40]],
+      [[-80, 360], [0, 360]],
+    ],
+  ];
+  const every = (stops, step) =>
+    stops.slice(1).flatMap((to, i) => line(stops[i], to, Math.ceil(off2(stops[i], to) / step)).slice(i ? 1 : 0));
+  for (const [name, main, branch, other] of towns)
+    for (const stops of [branch, branch.toReversed()]) {
+      const routes = { R: { a: every(main, 10), b: every(stops, 40) } };
+      if (other.length) routes.O = { o: every(other, 10) };
+      const { R } = linesOf(routes);
+      assert.deepEqual(Object.keys(R), ["a", "b"], name);
+      const drawn = [...everyMeter(R.a), ...everyMeter(R.b)];
+      for (const [x, y] of every(stops, 5))
+        assert.ok(drawn.some(({ p }) => off(p, { x, y }) < 16), `${name}: no line at ${x},${y}`);
+      const ways = everyMeter(R.b).map(({ way }) => way);
+      for (let i = 1; i < ways.length; i++)
+        assert.ok(ways[i].x * ways[i - 1].x + ways[i].y * ways[i - 1].y > -0.7, `${name}: turns back`);
+      const ends = [R.b[0], R.b.at(-1)].map((end) => Math.min(...everyMeter(R.a).map(({ p }) => off(p, end))));
+      // everyMeter leaves out up to 1.5 m at the end of a leg.
+      assert.ok(Math.min(...ends) < 2, `${name}: ends ${ends} m from the main line`);
+    }
+});
+
+test("a branch that no longer turns back at its end is still drawn from the main line", () => {
+  const main = [[-505, -55], [39, -59], [47, -11], [2, 15], [13, 80], [20, 3000]];
+  const others = Object.fromEntries([
+    ...[-1000, -600].map((y, i) => [`S${i}`, { o: path([-6000, 10], [0, 10], [6000, 10 + y]) }]),
+    ...[300, 400, 500, 600, 700, 800].map((x, i) => [`T${i}`, { o: path(...main, [20 + x, 3900]) }]),
+  ]);
+  const branch = [[-500, -66], [-60, -66], [0, 0], [50, 8], [3000, 180]];
+  // Where a line is drawn, with lanes of 4 m.
+  const drawn = (rows) =>
+    everyMeter(rows).map(({ p, way, slot }) => ({ x: p.x - way.y * slot * 4, y: p.y + way.x * slot * 4 }));
+  for (const stops of [branch, branch.toReversed()]) {
+    const a = main.slice(1).flatMap((to, i) => line(main[i], to, Math.ceil(off2(main[i], to) / 10)));
+    const { R } = linesOf({ R: { a, b: path(...stops) }, ...others });
+    const end = drawn(R.b).at(stops === branch ? 0 : -1);
+    const away = Math.min(...drawn(R.a).map((p) => off(p, end)));
+    assert.ok(away < 2, `${away} m from the main line`);
+  }
 });
 
 test("a branch is in the lane of the main line for as long as it is on top of it", () => {
