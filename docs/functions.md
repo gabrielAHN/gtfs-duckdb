@@ -260,9 +260,10 @@ session.
 A route has a line along its main shape, which is the one with the most points.
 Where another of its shapes is more than 50 m from the lines the route has so far,
 for 300 m or more, it has another line there, for a branch or for the street of the
-other direction. That line starts up to 200 m before the place where it leaves the
-others, on top of them and in the same lane, so that there is no gap. The shapes
-with the most trips come first.
+other direction. That line starts up to 350 m before the place where it leaves the
+others, on top of them and in the same lane, so that there is no gap. This is also
+so if the shape itself starts or ends on one of them. The shapes with the most trips
+come first.
 
 The two-phase pipeline stages into `RouteShapeLanesTable` (the lines and their
 lanes) and finishes into `RouteShapeBandsTable` (the same with the name and colors

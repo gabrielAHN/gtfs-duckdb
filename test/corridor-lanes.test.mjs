@@ -146,6 +146,32 @@ test("the start of a branch on its main line has no say in the order of the lane
   }
 });
 
+test("a shape that starts or ends right on the main line gets into its lane there", () => {
+  const others = Object.fromEntries(
+    [-1000, -600, -200, 200, 600].map((x, i) => [`O${i}`, { o: path([0, 0], [0, 12000], [x, 14000]) }]),
+  );
+  const cases = [
+    ["goes on where the main line ends", 0, [[0, 6000], [0, 9000], [0, 12000]]],
+    ["comes from where the main line ends", -1, [[0, 12000], [0, 9000], [0, 6000]]],
+    ["turns off at once", 0, [[0, 3000], [3000, 3000]]],
+    ["ends at a corner", -1, [[3000, 3000], [0, 3000]]],
+    ["starts beside the main line", 0, [[12, 6000], [0, 6100], [0, 12000]]],
+    ["turns back where the main line ends", 0, [[0, 6000], [3000, 5000]]],
+  ];
+  for (const [name, onMain, points] of cases) {
+    const { R } = linesOf({ R: { a: line([0, 0], [0, 6000], 600), b: path(...points) }, ...others });
+    assert.deepEqual(Object.keys(R), ["a", "b"], name);
+    const end = R.b.at(onMain);
+    // The way it goes there, up or down the street.
+    const next = onMain ? R.b.findLast((row) => off(row, end) > 1) : R.b.find((row) => off(row, end) > 1);
+    const way = Math.sign(onMain ? end.y - next.y : next.y - end.y);
+    assert.ok(Math.abs(end.x) < 1 && end.y < 6001 && Math.abs(next.x) < 1, `${name}: ${JSON.stringify([end, next])}`);
+    const main = at(R.a, end.y).slot;
+    assert.ok(Math.abs(main) > 0.4, `${name}: ${main}`);
+    assert.ok(Math.abs(end.slot - way * main) < 0.05, `${name}: ${end.slot} and ${way * main}`);
+  }
+});
+
 test("a shape that leaves the main line twice has two lines, each with an id of its own", () => {
   const { R } = linesOf({
     R: {

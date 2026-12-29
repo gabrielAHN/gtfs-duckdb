@@ -727,7 +727,7 @@ struct Route {
 	size_t shape;
 	//! Which samples are near an earlier line of the same route.
 	std::vector<char> repeats;
-	//! Whether it starts, or ends, on another line of the same route, and not where its shape does.
+	//! Whether it starts, or ends, on another line of the same route.
 	bool leaves_first;
 	bool leaves_last;
 };
@@ -1095,15 +1095,84 @@ private:
 				for (auto i = first; i < end; i++) {
 					branch.repeats.push_back(away[static_cast<size_t>(i)] <= BRANCH_REACH);
 				}
+				branch.leaves_first = part.first > 0;
+				branch.leaves_last = part.second + 1 < path.size();
+				// A shape that starts or ends right on another line goes on along it, so that it gets into its lane.
+				if (!branch.leaves_first && away.front() <= options.reach_meters) {
+					const Path more = OnwardFrom(branch.path.front().p, HeadingAt(branch.path, false), near, lines);
+					branch.leaves_first = !more.empty();
+					branch.path.insert(branch.path.begin(), more.rbegin(), more.rend());
+					branch.repeats.insert(branch.repeats.begin(), more.size(), 1);
+				}
+				if (!branch.leaves_last && away.back() <= options.reach_meters) {
+					const Path more = OnwardFrom(branch.path.back().p, HeadingAt(branch.path, true), near, lines);
+					branch.leaves_last = !more.empty();
+					branch.path.insert(branch.path.end(), more.begin(), more.end());
+					branch.repeats.insert(branch.repeats.end(), more.size(), 1);
+				}
 				Measure(branch.path);
 				branch.main = static_cast<int32_t>(r);
 				branch.shape = s;
-				branch.leaves_first = part.first > 0;
-				branch.leaves_last = part.second + 1 < path.size();
 				add(branch.path);
 				routes.push_back(std::move(branch));
 			}
 		}
+	}
+
+	//! The way in which a line runs at its first or last point, away from the line.
+	static Vec HeadingAt(const Path &path, bool at_end) {
+		constexpr double FAR = 25;
+		const Vec p = at_end ? path.back().p : path.front().p;
+		Vec heading;
+		for (size_t k = 1; k < path.size() && Length(heading) < FAR; k++) {
+			heading = p - path[at_end ? path.size() - 1 - k : k].p;
+		}
+		return Unit(heading);
+	}
+
+	//! The next BRANCH_START meters of the line that is nearest to `p`, as samples: in the way of `heading`, but if the
+	//! line ends there, in the other one.
+	static Path OnwardFrom(Vec p, Vec heading, const SegmentIndex &near, const std::vector<Path> &lines) {
+		constexpr double LEAST = 30;
+		const Path *line = nullptr;
+		size_t segment = 0;
+		double least = INF;
+		near.Near(p, [&](int32_t l, size_t i) {
+			const Path &other = lines[static_cast<size_t>(l)];
+			const double distance = DistanceToSegment(p, other[i].p, other[i + 1].p);
+			if (distance < least) {
+				least = distance;
+				line = &other;
+				segment = i;
+			}
+		});
+		Path best;
+		if (!line) {
+			return best;
+		}
+		const Vec a = (*line)[segment].p;
+		const Vec b = (*line)[segment + 1].p;
+		const double length = Dot(b - a, b - a);
+		const Vec start = Mix(a, b, length > 0 ? Clamp(Dot(p - a, b - a) / length, 0, 1) : 0);
+		const bool forward = Dot(heading, b - a) >= 0;
+		for (const bool ahead : {forward, !forward}) {
+			Path onward(1, PathPoint(start, 0));
+			for (size_t i = ahead ? segment + 1 : segment; i < line->size(); ahead ? i++ : i--) {
+				const Vec q = (*line)[i].p;
+				const double at = onward.back().at + Distance(onward.back().p, q);
+				if (at > BRANCH_START) {
+					break;
+				}
+				onward.push_back(PathPoint(q, at));
+			}
+			if (best.empty() || (best.back().at < LEAST && onward.back().at > best.back().at)) {
+				best = onward;
+			}
+		}
+		if (best.back().at <= 0) {
+			best.clear();
+		}
+		return best;
 	}
 
 	//! The first and last samples of the parts of a shape that need a line, given how far each sample is from the lines
