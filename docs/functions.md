@@ -260,10 +260,12 @@ session.
 A route has a line along its main shape, which is the one with the most points.
 Where another of its shapes is more than 50 m from the lines the route has so far,
 for 300 m or more, it has another line there, for a branch or for the street of the
-other direction. That line starts up to 350 m before the place where it leaves the
-others, on top of them and in the same lane, so that there is no gap. This is also
-so if the shape itself starts or ends on one of them. The shapes with the most trips
-come first.
+other direction. That line starts a few hundred meters before the place where it
+leaves the others, on top of them and in the same lane, so that there is no gap. A
+shape that itself starts or ends within 50 m of one of them goes on along it for
+that, or back along it if it ends there. Just before the two part, they can be in
+different lanes for a short stretch, as each changes to the lane it goes on in. The
+shapes with the most trips come first.
 
 The two-phase pipeline stages into `RouteShapeLanesTable` (the lines and their
 lanes) and finishes into `RouteShapeBandsTable` (the same with the name and colors
@@ -348,8 +350,9 @@ route has no rows if all of its points are at one place. These points are left o
 - a single one more than 500 km off a line that goes on where it was
 
 A route longer than 5,000 km gets no lanes and is drawn along its own points. If
-all routes together are longer than 40,000 km, so are the longest ones. Other shapes
-of these routes are left out once they add up to 400,000 km. Stretches of more than
+all routes together are longer than 40,000 km, so are the longest ones. The same goes
+for the lines of branches, which are added up by themselves. Other shapes of these
+routes are left out once they add up to 400,000 km. Stretches of more than
 50 km without a point, such as a ferry's, do not count.
 
 Lanes are ordered by where the routes turn off, unless there are too many: the

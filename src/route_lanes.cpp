@@ -73,6 +73,9 @@ constexpr double BRANCH_START = 200;
 constexpr double BRANCH_SEARCH = 1000;
 // Lines of a route that are this close are on the same street.
 constexpr double SAME_STREET = 10;
+// From this many meters to go over on, two lines of a route are not in the same lane: a meter beside it takes 3, and a
+// lane 15.
+constexpr double SAME_LANE = 3;
 // How long all shapes together may be to be looked at for branches, as a multiple of what all routes may be.
 constexpr double MOST_SHAPES = 10;
 
@@ -1013,18 +1016,7 @@ private:
 		};
 		// The longest route of a street leads it as far as possible.
 		std::stable_sort(order.begin(), order.end(), longer);
-		// The longest ones do without lanes, by themselves or if all are too long together.
-		double total = 0;
-		size_t first = order.size();
-		while (first > 0) {
-			const double length = SampledLength(routes[order[first - 1]].path);
-			if (length > options.longest_route_meters || total + length > options.longest_total_meters) {
-				break;
-			}
-			total += length;
-			first--;
-		}
-		order.erase(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(first));
+		DropLongest(order);
 		for (const auto r : order) {
 			routes[r].path = Densify(routes[r].path, SAMPLE_STEP);
 			routes[r].repeats.assign(routes[r].path.size(), 0);
@@ -1036,14 +1028,29 @@ private:
 				FindBranches(r, input[r], lon, looked_at);
 			}
 		}
-		const auto branches = static_cast<std::ptrdiff_t>(order.size());
+		std::vector<size_t> branches;
 		for (size_t r = input.size(); r < routes.size(); r++) {
-			total += routes[r].path.back().at;
-			if (total <= options.longest_total_meters) {
-				order.push_back(r);
-			}
+			branches.push_back(r);
 		}
-		std::stable_sort(order.begin() + branches, order.end(), longer);
+		std::stable_sort(branches.begin(), branches.end(), longer);
+		DropLongest(branches);
+		order.insert(order.end(), branches.begin(), branches.end());
+	}
+
+	//! Of lines in the order of their length, the longest ones do without lanes: by themselves, or if all are too long
+	//! together.
+	void DropLongest(std::vector<size_t> &lines) const {
+		double total = 0;
+		size_t first = lines.size();
+		while (first > 0) {
+			const double length = SampledLength(routes[lines[first - 1]].path);
+			if (length > options.longest_route_meters || total + length > options.longest_total_meters) {
+				break;
+			}
+			total += length;
+			first--;
+		}
+		lines.erase(lines.begin(), lines.begin() + static_cast<std::ptrdiff_t>(first));
 	}
 
 	//! The points of a shape on the map, without needless ones.
@@ -1097,14 +1104,15 @@ private:
 				}
 				branch.leaves_first = part.first > 0;
 				branch.leaves_last = part.second + 1 < path.size();
-				// A shape that starts or ends right on another line goes on along it, so that it gets into its lane.
-				if (!branch.leaves_first && away.front() <= options.reach_meters) {
+				// A shape that starts or ends on another line, or on the other side of its street, goes on along it, so
+				// that it gets into its lane.
+				if (!branch.leaves_first && away.front() <= BRANCH_REACH) {
 					const Path more = OnwardFrom(branch.path.front().p, HeadingAt(branch.path, false), near, lines);
 					branch.leaves_first = !more.empty();
 					branch.path.insert(branch.path.begin(), more.rbegin(), more.rend());
 					branch.repeats.insert(branch.repeats.begin(), more.size(), 1);
 				}
-				if (!branch.leaves_last && away.back() <= options.reach_meters) {
+				if (!branch.leaves_last && away.back() <= BRANCH_REACH) {
 					const Path more = OnwardFrom(branch.path.back().p, HeadingAt(branch.path, true), near, lines);
 					branch.leaves_last = !more.empty();
 					branch.path.insert(branch.path.end(), more.begin(), more.end());
@@ -2968,8 +2976,25 @@ private:
 		return out;
 	}
 
-	//! Where a branch starts or ends beside the lane of its route, because it is on another street there or that street
-	//! has other lanes, it goes over to that lane along the other line.
+	//! Where the start or the end of a branch becomes a copy of another line of its route.
+	struct Joint {
+		//! The last vertex of the branch that stays, and the place from which it is a copy.
+		size_t before;
+		LaneVertex from;
+		//! How far it is from there to the end of the branch, and how many meters the branch needs to go over.
+		double rest;
+		double ramp;
+		//! The place on the other line, and whether both go the same way.
+		const std::vector<LaneVertex> *line;
+		size_t segment;
+		double part;
+		int way;
+	};
+
+	//! Puts the start or the end of a branch, which is on top of another line of its route, into the lane of that line:
+	//! from the last place on where both are in the same lane, it is a copy of the other line. The street alone does
+	//! not see to that, as the other line can come from another street there, or be about to change lanes. Where they
+	//! are in the same lane nowhere, the branch goes over from the place where they are closest.
 	void JoinLane(std::vector<LaneVertex> &branch, bool at_end, const std::vector<LaneLine> &lines) const {
 		constexpr double LEAST = 30;
 		constexpr double MOST = 150;
@@ -2978,81 +3003,165 @@ private:
 		}
 		// Slots are to the left of the way of a line.
 		const double turned = at_end ? 1 : -1;
-		const LaneVertex last = branch.back();
-		const double own = turned * last.slot;
-		const Vec p = PlaceOf(last);
-		Vec heading;
-		for (size_t i = branch.size() - 1; i-- > 0 && Dot(heading, heading) <= 0;) {
-			heading = p - PlaceOf(branch[i]);
-		}
-		const std::vector<LaneVertex> *line = nullptr;
-		size_t segment = 0;
-		double part = 0;
-		double least = 2 * BRANCH_REACH;
+		Joint joint = Joint();
+		joint.ramp = INF;
 		for (const auto &other : lines) {
-			for (size_t i = 0; i + 1 < other.vertices.size(); i++) {
-				const Vec a = PlaceOf(other.vertices[i]);
-				const Vec b = PlaceOf(other.vertices[i + 1]);
-				const double length = Dot(b - a, b - a);
-				const double t = length > 0 ? std::max(0.0, std::min(1.0, Dot(p - a, b - a) / length)) : 0;
-				if (length > 0 && Distance(p, Mix(a, b, t)) < least) {
-					least = Distance(p, Mix(a, b, t));
-					line = &other.vertices;
-					segment = i;
-					part = t;
-				}
-			}
+			FindJoint(branch, turned, other.vertices, joint);
 		}
-		if (line) {
-			const LaneVertex &a = (*line)[segment];
-			const LaneVertex &b = (*line)[segment + 1];
-			const Vec start = Mix(PlaceOf(a), PlaceOf(b), part);
-			const int way = Dot(heading, PlaceOf(b) - PlaceOf(a)) < 0 ? -1 : 1;
-			const double lanes = std::abs(way * (a.slot + (b.slot - a.slot) * part) - own);
-			if (least > 1 || lanes > 0.25) {
-				const double wanted = std::max(LEAST, std::min(MOST, std::max(3 * least, 15 * lanes)));
-				// The way along the other line, as far as it goes.
-				std::vector<std::pair<double, LaneVertex>> along;
-				double at = 0;
-				Vec from = start;
-				for (size_t i = way > 0 ? segment + 1 : segment; i < line->size() && at < wanted; way > 0 ? i++ : i--) {
-					LaneVertex vertex = (*line)[i];
-					const Vec to = PlaceOf(vertex);
-					const double length = Distance(from, to);
-					if (at + length > wanted) {
-						const LaneVertex &before = (*line)[way > 0 ? i - 1 : i + 1];
-						const Vec place = Mix(from, to, (wanted - at) / length);
-						const double whole = Distance(PlaceOf(before), to);
-						const double t = whole > 0 ? Distance(PlaceOf(before), place) / whole : 1;
-						vertex.lon = VertexAt(place).lon;
-						vertex.lat = VertexAt(place).lat;
-						vertex.slot = before.slot + (vertex.slot - before.slot) * t;
-						vertex.bundle = before.bundle + (vertex.bundle - before.bundle) * t;
-						vertex.turn_radius = std::min(before.turn_radius, vertex.turn_radius);
-					}
-					at += length;
-					from = to;
-					along.push_back(std::make_pair(std::min(at, wanted), vertex));
+		const bool same_lane = joint.ramp <= SAME_LANE;
+		if (same_lane && joint.rest <= 0) {
+			// Without the second vertex of a corner.
+			branch.resize(joint.before + 1);
+		} else if (joint.line) {
+			const double ramp = same_lane ? 0 : Clamp(joint.ramp, LEAST, MOST);
+			const auto copy = Along(joint, std::max(joint.rest, ramp), ramp);
+			const LaneVertex last = joint.from;
+			const Vec p = PlaceOf(last);
+			const Vec start =
+			    Mix(PlaceOf((*joint.line)[joint.segment]), PlaceOf((*joint.line)[joint.segment + 1]), joint.part);
+			const double length = copy.empty() ? 0 : std::min(ramp, copy.back().first);
+			if (!copy.empty() && copy.back().first > 0) {
+				// No vertex where both are straight on: it could be too close to a corner.
+				const bool needed = !same_lane || std::abs(last.slot - branch[joint.before].slot) > 0.05 ||
+				                    std::abs(turned * joint.way * copy.front().second.slot - last.slot) > 0.05;
+				branch.resize(joint.before + 1);
+				if (needed && Distance(PlaceOf(branch.back()), p) > 0) {
+					branch.push_back(last);
 				}
-				const double length = along.empty() ? 0 : along.back().first;
-				for (const auto &step : along) {
+				for (const auto &step : copy) {
 					LaneVertex vertex = step.second;
-					const double t = length > 0 ? step.first / length : 1;
+					const double t = length > 0 ? std::min(1.0, step.first / length) : 1;
 					const LaneVertex place = VertexAt(PlaceOf(vertex) + (p - start) * (1 - t));
 					vertex.lon = place.lon;
 					vertex.lat = place.lat;
-					vertex.slot = turned * (own + (way * vertex.slot - own) * t);
+					vertex.slot = last.slot + (turned * joint.way * vertex.slot - last.slot) * t;
 					vertex.bundle = last.bundle + (vertex.bundle - last.bundle) * t;
-					vertex.turn_radius = std::min(last.turn_radius, vertex.turn_radius);
-					if (length > 0) {
-						branch.push_back(vertex);
+					if (t < 1) {
+						vertex.turn_radius = std::min(last.turn_radius, vertex.turn_radius);
 					}
+					branch.push_back(vertex);
 				}
 			}
 		}
 		if (!at_end) {
 			std::reverse(branch.begin(), branch.end());
 		}
+	}
+
+	//! Looks for a better place to go over to another line, from the end of a branch back for as long as it is on it.
+	void FindJoint(const std::vector<LaneVertex> &branch, double turned, const std::vector<LaneVertex> &other,
+	               Joint &joint) const {
+		constexpr double STEP = 10;
+		constexpr double FARTHEST = 400;
+		constexpr double PARALLEL = 0.9;
+		struct Segment {
+			size_t i;
+			Vec a;
+			Vec b;
+		};
+		const Vec end = PlaceOf(branch.back());
+		std::vector<Segment> segments;
+		for (size_t i = 0; i + 1 < other.size(); i++) {
+			const Segment segment = {i, PlaceOf(other[i]), PlaceOf(other[i + 1])};
+			if (Distance(segment.a, segment.b) > 0 && DistanceToSegment(end, segment.a, segment.b) < FARTHEST) {
+				segments.push_back(segment);
+			}
+		}
+		double rest = 0;
+		for (size_t i = branch.size() - 1; i > 0; i--) {
+			const Vec a = PlaceOf(branch[i - 1]);
+			const Vec b = PlaceOf(branch[i]);
+			const double length = Distance(a, b);
+			const Vec heading = Unit(b - a);
+			const int steps = static_cast<int>(std::ceil(std::min(length, FARTHEST) / STEP));
+			for (int k = 0; k < steps; k++) {
+				const double back = std::min(length, k * STEP);
+				const double t = 1 - back / length;
+				const Vec p = Mix(a, b, t);
+				const double slot = branch[i - 1].slot + (branch[i].slot - branch[i - 1].slot) * t;
+				const bool at_end = rest + back <= 0;
+				double nearest = INF;
+				for (const auto &segment : segments) {
+					const double same = Dot(heading, Unit(segment.b - segment.a));
+					const double distance = DistanceToSegment(p, segment.a, segment.b);
+					if (at_end ? distance >= 2 * BRANCH_REACH : std::abs(same) < PARALLEL || distance > BRANCH_REACH) {
+						continue;
+					}
+					nearest = std::min(nearest, distance);
+					const Vec leg = segment.b - segment.a;
+					const double part = Clamp(Dot(p - segment.a, leg) / Dot(leg, leg), 0, 1);
+					const double lane =
+					    other[segment.i].slot + (other[segment.i + 1].slot - other[segment.i].slot) * part;
+					const int way = same < 0 ? -1 : 1;
+					const double ramp = std::max(3 * distance, 15 * std::abs(turned * way * lane - slot));
+					// The one closest to the end, of those that are in the same lane.
+					if (ramp <= SAME_LANE ? joint.ramp > SAME_LANE || rest + back < joint.rest
+					                      : ramp < joint.ramp - 1) {
+						joint.before = k ? i - 1 : i;
+						joint.from = branch[i];
+						joint.from.lon = k ? VertexAt(p).lon : branch[i].lon;
+						joint.from.lat = k ? VertexAt(p).lat : branch[i].lat;
+						joint.from.slot = slot;
+						joint.from.bundle = branch[i - 1].bundle + (branch[i].bundle - branch[i - 1].bundle) * t;
+						joint.from.turn_radius = std::min(branch[i - 1].turn_radius, branch[i].turn_radius);
+						joint.rest = rest + back;
+						joint.ramp = ramp;
+						joint.line = &other;
+						joint.segment = segment.i;
+						joint.part = part;
+						joint.way = way;
+					}
+				}
+				if (!(nearest < INF) || rest + back > FARTHEST || (joint.line == &other && joint.ramp <= SAME_LANE)) {
+					return;
+				}
+			}
+			rest += length;
+		}
+	}
+
+	//! The next `length` meters of the other line, with how far each vertex is from the joint. One of them is at
+	//! `stop`.
+	std::vector<std::pair<double, LaneVertex>> Along(const Joint &joint, double length, double stop) const {
+		constexpr double CLOSE = 1;
+		const double longest = length + 2 * CORNER_CLEARANCE;
+		std::vector<std::pair<double, LaneVertex>> out;
+		const std::vector<LaneVertex> &line = *joint.line;
+		LaneVertex before = line[joint.segment + (joint.way > 0 ? 0 : 1)];
+		Vec from = Mix(PlaceOf(line[joint.segment]), PlaceOf(line[joint.segment + 1]), joint.part);
+		double at = 0;
+		for (size_t i = joint.way > 0 ? joint.segment + 1 : joint.segment; i < line.size() && at < length - CLOSE;
+		     joint.way > 0 ? i++ : i--) {
+			const Vec to = PlaceOf(line[i]);
+			const double leg = Distance(from, to);
+			const double whole = Distance(PlaceOf(before), to);
+			for (const double cut : {stop, length}) {
+				if (at < cut && cut < at + leg) {
+					const Vec place = Mix(from, to, (cut - at) / leg);
+					const double t = whole > 0 ? Distance(PlaceOf(before), place) / whole : 1;
+					LaneVertex vertex = line[i];
+					vertex.lon = VertexAt(place).lon;
+					vertex.lat = VertexAt(place).lat;
+					vertex.slot = before.slot + (vertex.slot - before.slot) * t;
+					vertex.bundle = before.bundle + (vertex.bundle - before.bundle) * t;
+					vertex.turn_radius = std::min(before.turn_radius, vertex.turn_radius);
+					if (out.empty() || out.back().first < cut) {
+						out.push_back(std::make_pair(cut, vertex));
+					}
+				}
+			}
+			at += leg;
+			if (at <= length && (at > 0 || i == (joint.way > 0 ? line.size() - 1 : 0))) {
+				// Not only just round a corner: a lane on the inner side of it would end behind that corner.
+				if (!out.empty() && out.back().first >= at) {
+					length = std::max(length, std::min(at + CORNER_CLEARANCE, longest));
+				}
+				out.push_back(std::make_pair(at, line[i]));
+			}
+			from = to;
+			before = line[i];
+		}
+		return out;
 	}
 
 	Vec PlaceOf(const LaneVertex &vertex) const {

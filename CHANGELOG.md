@@ -10,7 +10,7 @@ Lays out the lines of routes that share a street anew: evenly spaced, in one ord
 - `RouteShapeBandsTable` and `finish_route_shape_bands` have a new last column, `bundle`. `RouteShapeLanesTable` has `bundle` and `turn_radius` instead of eight columns of intermediate results. `PRAGMA gtfs_prepare_route_cache` gives tables of an older version these columns, and `PRAGMA gtfs_route_cache_version` changes, so that cached lines are laid out again. A GTFS Viz from before these columns reads the old ones when it compares trips, and draws straight lines between stops there until it is updated.
 - `reach_meters`, how far apart two lines can be and still be one street, is 26 meters (18 or 20 before).
 - Points at 0, 0 are left out, as is a single one more than 500 km off a line that goes on where it was. A route that crosses the 180th meridian stays in one piece.
-- Limits that no city reaches keep time and memory in check. A route longer than 5,000 km gets no lanes, nor do the longest ones if all routes together are longer than 40,000 km. On the busiest streets of a feed with more than ten times as many shared lanes as Paris, the lanes are in the order of the routes from one side to the other, not by where they turn off.
+- Limits that no city reaches keep time and memory in check. A route longer than 5,000 km gets no lanes, nor do the longest ones if all routes together, or all branches together, are longer than 40,000 km. On the busiest streets of a feed with more than ten times as many shared lanes as Paris, the lanes are in the order of the routes from one side to the other, not by where they turn off.
 - These macros no longer need the `spatial` extension. `spacing_meters` and `snap_precision` still exist and have no effect.
 
 ## 1.1.0

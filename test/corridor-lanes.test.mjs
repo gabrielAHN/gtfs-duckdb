@@ -87,18 +87,42 @@ test("a route joining a street keeps one side of it afterwards", () => {
   assert.ok(Math.abs(at(A, 1500).slot - 0.5) < 0.05, JSON.stringify(at(A, 1500)));
 });
 
-/** The lines of routes with several shapes: those of each route by shape_id. The shape with the most points is the main one. */
+/**
+ * The lines of routes with several shapes: those of each route by shape_id. The shape with the most points is the main one.
+ * Two routes can have shapes of the same name here, which are different ones.
+ */
 const linesOf = (routes) => {
   const lines = {};
   for (const row of fixture(
-    routes,
+    Object.fromEntries(
+      Object.entries(routes).map(([route, shapes]) => [
+        route,
+        Object.fromEntries(Object.entries(shapes).map(([shape, points]) => [`${route}/${shape}`, points])),
+      ]),
+    ),
     `SELECT route_id, shape_id, lon * 111320 x, lat * 111320 y, slot_s slot, band_count n
      FROM RouteShapeLanesTable ORDER BY route_id, shape_id, shape_pt_sequence`,
   ))
-    ((lines[row.route_id] ??= {})[row.shape_id] ??= []).push(row);
+    ((lines[row.route_id] ??= {})[row.shape_id.slice(row.route_id.length + 1)] ??= []).push(row);
   return lines;
 };
 const off = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const off2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/** Places along a line, a meter apart, with the way it goes there and its lane. */
+const everyMeter = (rows) =>
+  rows.slice(1).flatMap((to, i) => {
+    const from = rows[i];
+    const length = off(from, to);
+    const way = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+    return Array.from({ length: Math.floor(length) }, (_, k) => {
+      const t = (k + 0.5) / length;
+      return {
+        p: { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t },
+        way,
+        slot: from.slot + (to.slot - from.slot) * t,
+      };
+    });
+  });
 
 test("a branch has a line that starts on the main line, in the lane of its route", () => {
   const { R, S } = linesOf({
@@ -157,6 +181,7 @@ test("a shape that starts or ends right on the main line gets into its lane ther
     ["ends at a corner", -1, [[3000, 3000], [0, 3000]]],
     ["starts beside the main line", 0, [[12, 6000], [0, 6100], [0, 12000]]],
     ["turns back where the main line ends", 0, [[0, 6000], [3000, 5000]]],
+    ["starts across the street from the main line", 0, [[40, 6000], [40, 9000], [40, 12000]]],
   ];
   for (const [name, onMain, points] of cases) {
     const { R } = linesOf({ R: { a: line([0, 0], [0, 6000], 600), b: path(...points) }, ...others });
@@ -170,6 +195,65 @@ test("a shape that starts or ends right on the main line gets into its lane ther
     assert.ok(Math.abs(main) > 0.4, `${name}: ${main}`);
     assert.ok(Math.abs(end.slot - way * main) < 0.05, `${name}: ${end.slot} and ${way * main}`);
   }
+});
+
+test("a branch is in the lane of the main line for as long as it is on top of it", () => {
+  // Small towns in which the two come to the fork from different streets, or with lanes that change just before it.
+  const towns = [
+    {
+      R: { a: [[0, 0], [0, 100], [68, 288]], b: [[468, 88], [68, 88], [68, 288]] },
+      A: { o: [[68, 388], [68, 288], [68, -112]] },
+      B: { o: [[20, 220], [20, 20]] },
+      C: { o: [[-92, 328], [1408, 328], [1408, 428], [1408, 1928]] },
+      D: { o: [[68, 88], [68, 1588], [68, 2388], [268, 2388], [268, 2188]] },
+      E: { o: [[200, 0], [0, 0], [0, 200]] },
+    },
+    {
+      R: { a: [[0, 0], [0, 400], [-200, 400], [-388, 332]], b: [[0, 120], [0, 920]] },
+      A: { o: [[-180, 620], [-180, -180], [-180, -380]] },
+      B: { o: [[0, 120], [1500, 120], [1500, -80], [1432, -268], [1367, -345]] },
+      C: { o: [[0, 120], [0, 320], [-1500, 320]] },
+      D: { o: [[-488, 332], [1012, 332]] },
+      E: { o: [[0, 600], [0, 500], [800, 500], [2300, 500]] },
+      F: { o: [[0, 200], [0, -1300], [0, -1500], [-137, -1876], [239, -2013]] },
+    },
+  ];
+  for (const town of towns) {
+    const { R } = linesOf(
+      Object.fromEntries(
+        Object.entries(town).map(([route, shapes]) => [
+          route,
+          Object.fromEntries(
+            Object.entries(shapes).map(([shape, stops]) => [
+              shape,
+              stops.slice(1).flatMap((to, i) => line(stops[i], to, Math.ceil(off2(stops[i], to) / (shape === "a" ? 10 : 100)))),
+            ]),
+          ),
+        ]),
+      ),
+    );
+    assert.deepEqual(Object.keys(R), ["a", "b"]);
+    let onTop = 0;
+    for (const { p, way, slot } of everyMeter(R.b))
+      for (const main of everyMeter(R.a))
+        if (off(p, main.p) < 1 && Math.abs(way.x * main.way.x + way.y * main.way.y) > 0.99) {
+          onTop++;
+          const same = Math.sign(way.x * main.way.x + way.y * main.way.y);
+          assert.ok(Math.abs(slot - same * main.slot) < 0.5, JSON.stringify([p, slot, same * main.slot]));
+        }
+    assert.ok(onTop > 50, `${onTop}`);
+  }
+});
+
+test("branches have lanes even if all routes together are close to the longest that has any", () => {
+  // Nine routes of 4,420 km and one of 100 km, whose branch is 300 km long and shares its street with S.
+  const far = (y, km, points) => Array.from({ length: points }, (_, i) => [(i * km * 1000) / (points - 1), y]);
+  const { R } = linesOf({
+    ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`L${i}`, { o: far(-200000 - 50000 * i, 4420, 111) }])),
+    R: { a: far(0, 100, 201), b: [[0, 0], [50000, 0], [50000, 40000], [50000, 80000], [50000, 120000], [50000, 160000], [50000, 200000], [50000, 240000], [50000, 280000]] },
+    S: { c: [[50000, 0], [50000, 40000], [50000, 80000]] },
+  });
+  assert.equal(at(R.b, 60000).n, 2);
 });
 
 test("a shape that leaves the main line twice has two lines, each with an id of its own", () => {
