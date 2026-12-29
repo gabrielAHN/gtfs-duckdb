@@ -1107,16 +1107,16 @@ private:
 				// A shape that starts or ends on another line, or on the other side of its street, goes on along it, so
 				// that it gets into its lane.
 				if (!branch.leaves_first && away.front() <= BRANCH_REACH) {
-					const Path more = OnwardFrom(branch.path.front().p, HeadingAt(branch.path, false), near, lines);
-					branch.leaves_first = !more.empty();
-					branch.path.insert(branch.path.begin(), more.rbegin(), more.rend());
-					branch.repeats.insert(branch.repeats.begin(), more.size(), 1);
+					std::reverse(branch.path.begin(), branch.path.end());
+					std::reverse(branch.repeats.begin(), branch.repeats.end());
+					GoOnward(branch, near, lines);
+					std::reverse(branch.path.begin(), branch.path.end());
+					std::reverse(branch.repeats.begin(), branch.repeats.end());
+					branch.leaves_first = true;
 				}
 				if (!branch.leaves_last && away.back() <= BRANCH_REACH) {
-					const Path more = OnwardFrom(branch.path.back().p, HeadingAt(branch.path, true), near, lines);
-					branch.leaves_last = !more.empty();
-					branch.path.insert(branch.path.end(), more.begin(), more.end());
-					branch.repeats.insert(branch.repeats.end(), more.size(), 1);
+					GoOnward(branch, near, lines);
+					branch.leaves_last = true;
 				}
 				Measure(branch.path);
 				branch.main = static_cast<int32_t>(r);
@@ -1127,21 +1127,24 @@ private:
 		}
 	}
 
-	//! The way in which a line runs at its first or last point, away from the line.
-	static Vec HeadingAt(const Path &path, bool at_end) {
-		constexpr double FAR = 25;
-		const Vec p = at_end ? path.back().p : path.front().p;
-		Vec heading;
-		for (size_t k = 1; k < path.size() && Length(heading) < FAR; k++) {
-			heading = p - path[at_end ? path.size() - 1 - k : k].p;
-		}
-		return Unit(heading);
-	}
-
-	//! The next BRANCH_START meters of the line that is nearest to `p`, as samples: in the way of `heading`, but if the
-	//! line ends there, in the other one.
-	static Path OnwardFrom(Vec p, Vec heading, const SegmentIndex &near, const std::vector<Path> &lines) {
+	//! Adds the next BRANCH_START meters of the line that is nearest to the last point of a branch: in the way of the
+	//! branch, but if the line ends there, in the other one. Nothing if that goes back over the branch, as where both
+	//! start at one terminal: then the branch is on top of the line as it is.
+	void GoOnward(Route &branch, const SegmentIndex &near, const std::vector<Path> &lines) const {
 		constexpr double LEAST = 30;
+		constexpr double AROUND = 50;
+		constexpr double FAR = 25;
+		// The last meters of the branch, the other way round.
+		Path tail;
+		for (size_t k = branch.path.size(); k-- > 0 && (tail.empty() || tail.back().at < 2 * AROUND);) {
+			const Vec q = branch.path[k].p;
+			tail.push_back(PathPoint(q, tail.empty() ? 0 : tail.back().at + Distance(tail.back().p, q)));
+		}
+		const Vec p = tail.front().p;
+		Vec heading;
+		for (size_t k = 1; k < tail.size() && Length(heading) < FAR; k++) {
+			heading = p - tail[k].p;
+		}
 		const Path *line = nullptr;
 		size_t segment = 0;
 		double least = INF;
@@ -1154,33 +1157,83 @@ private:
 				segment = i;
 			}
 		});
-		Path best;
 		if (!line) {
-			return best;
+			return;
 		}
 		const Vec a = (*line)[segment].p;
 		const Vec b = (*line)[segment + 1].p;
 		const double length = Dot(b - a, b - a);
 		const Vec start = Mix(a, b, length > 0 ? Clamp(Dot(p - a, b - a) / length, 0, 1) : 0);
 		const bool forward = Dot(heading, b - a) >= 0;
+		Path best;
+		double best_length = 0;
+		double shared = 0;
 		for (const bool ahead : {forward, !forward}) {
 			Path onward(1, PathPoint(start, 0));
 			for (size_t i = ahead ? segment + 1 : segment; i < line->size(); ahead ? i++ : i--) {
 				const Vec q = (*line)[i].p;
 				const double at = onward.back().at + Distance(onward.back().p, q);
-				if (at > BRANCH_START) {
+				if (at > BRANCH_START + AROUND) {
 					break;
 				}
 				onward.push_back(PathPoint(q, at));
 			}
-			if (best.empty() || (best.back().at < LEAST && onward.back().at > best.back().at)) {
+			const size_t back = GoesBack(tail, onward, AROUND);
+			const double over = onward[back].at;
+			onward.erase(onward.begin(), onward.begin() + static_cast<std::ptrdiff_t>(back));
+			onward.resize(BeforeTurn(onward, AROUND));
+			const double more = onward.back().at - over;
+			if (over <= AROUND && more > 0 && best_length < LEAST && more > best_length) {
 				best = onward;
+				best_length = more;
+				shared = over;
 			}
 		}
-		if (best.back().at <= 0) {
-			best.clear();
+		// Without the meters at a terminal that both have before they go different ways.
+		for (size_t k = 1; k < tail.size() && tail[k].at <= shared && !best.empty(); k++) {
+			branch.path.pop_back();
+			branch.repeats.pop_back();
 		}
-		return best;
+		branch.path.insert(branch.path.end(), best.begin(), best.end());
+		branch.repeats.insert(branch.repeats.end(), best.size(), 1);
+	}
+
+	//! The sample up to which the first meters of a line go back over another one, on the same street.
+	size_t GoesBack(const Path &tail, const Path &onward, double meters) const {
+		size_t back = 0;
+		for (size_t i = 0; i + 1 < onward.size() && onward[i].at < meters; i++) {
+			const Vec next = Unit(onward[i + 1].p - onward[i].p);
+			const Vec middle = Mix(onward[i].p, onward[i + 1].p, 0.5);
+			for (size_t k = 0; k + 1 < tail.size(); k++) {
+				if (Dot(next, Unit(tail[k].p - tail[k + 1].p)) < std::cos(BACK_ANGLE) &&
+				    DistanceToSegment(middle, tail[k].p, tail[k + 1].p) < options.reach_meters) {
+					back = i + 1;
+				}
+			}
+		}
+		return back;
+	}
+
+	//! How many samples of a line there are in its first BRANCH_START meters before it turns back, as at a terminal.
+	static size_t BeforeTurn(const Path &path, double around) {
+		constexpr double BACK = -0.35;
+		size_t before = 0;
+		size_t after = 0;
+		for (size_t i = 1; i < path.size(); i++) {
+			if (path[i].at - path[0].at > BRANCH_START) {
+				return i;
+			}
+			while (path[i].at - path[before].at > around) {
+				before++;
+			}
+			while (after + 1 < path.size() && path[after].at - path[i].at < around) {
+				after++;
+			}
+			if (Dot(Unit(path[i].p - path[before].p), Unit(path[after].p - path[i].p)) < BACK) {
+				return i;
+			}
+		}
+		return path.size();
 	}
 
 	//! The first and last samples of the parts of a shape that need a line, given how far each sample is from the lines
@@ -2998,6 +3051,7 @@ private:
 	void JoinLane(std::vector<LaneVertex> &branch, bool at_end, const std::vector<LaneLine> &lines) const {
 		constexpr double LEAST = 30;
 		constexpr double MOST = 150;
+		constexpr double BACK = -0.35;
 		if (!at_end) {
 			std::reverse(branch.begin(), branch.end());
 		}
@@ -3014,8 +3068,18 @@ private:
 			branch.resize(joint.before + 1);
 		} else if (joint.line) {
 			const double ramp = same_lane ? 0 : Clamp(joint.ramp, LEAST, MOST);
-			const auto copy = Along(joint, std::max(joint.rest, ramp), ramp);
 			const LaneVertex last = joint.from;
+			auto copy = Along(joint, std::max(joint.rest, ramp), ramp);
+			// It only goes on farther than the branch did up to where the other line turns back.
+			const Vec heading = Unit(PlaceOf(branch[joint.before + (joint.rest > 0 ? 1 : 0)]) -
+			                         PlaceOf(branch[joint.before - (joint.rest > 0 ? 0 : 1)]));
+			for (size_t i = 1; i < copy.size(); i++) {
+				const Vec leg = PlaceOf(copy[i].second) - PlaceOf(copy[i - 1].second);
+				if (copy[i - 1].first >= std::max(joint.rest, 1.0) && Dot(heading, Unit(leg)) < BACK) {
+					// A corner has two vertices: the second one is for the way on from there.
+					copy.resize(i > 1 && copy[i - 1].first <= copy[i - 2].first ? i - 1 : i);
+				}
+			}
 			const Vec p = PlaceOf(last);
 			const Vec start =
 			    Mix(PlaceOf((*joint.line)[joint.segment]), PlaceOf((*joint.line)[joint.segment + 1]), joint.part);

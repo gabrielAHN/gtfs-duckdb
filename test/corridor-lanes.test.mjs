@@ -197,6 +197,37 @@ test("a shape that starts or ends right on the main line gets into its lane ther
   }
 });
 
+test("a branch does not go back and forth where it starts at a terminal of the main line", () => {
+  const others = Object.fromEntries(
+    [-1000, -600, -200, 200, 600].map((y, i) => [`O${i}`, { o: path([-6000, 10], [0, 10], [6000, 10 + y]) }]),
+  );
+  // The main line has the most points.
+  const cases = [
+    ["different ways from one terminal", [[0, -30], [0, 10], [-6000, 10]], [[0, -30], [0, 10], [3000, 10], [6000, 2000]]],
+    ["the same way at first", [[0, 10], [-6000, 10]], [[0, 10], [-150, 10], [-150, 3000], [-150, 5000]]],
+    ["where the main line turns back", [[-6000, 10], [100, 10], [100, 40], [40, 40]], [[0, 10], [0, -3000], [3000, -3000]]],
+  ];
+  for (const [name, main, branch] of cases)
+    for (const stops of [branch, branch.toReversed()]) {
+      const a = main.slice(1).flatMap((to, i) => line(main[i], to, Math.ceil(off2(main[i], to) / 10)));
+      const { R } = linesOf({ R: { a, b: path(...stops) }, ...others });
+      assert.deepEqual(Object.keys(R), ["a", "b"], name);
+      const rows = R.b.filter((row, i) => i === 0 || off(row, R.b[i - 1]) > 0.1);
+      const legs = rows.slice(1).map((to, i) => [(to.x - rows[i].x) / off(to, rows[i]), (to.y - rows[i].y) / off(to, rows[i])]);
+      for (let i = 1; i < legs.length; i++) {
+        const same = legs[i][0] * legs[i - 1][0] + legs[i][1] * legs[i - 1][1];
+        assert.ok(same > -0.8, `${name}: turns back at ${JSON.stringify(rows[i])}`);
+      }
+      // It still ends in the lane of the main line.
+      const places = everyMeter(R.b);
+      const { p, way, slot } = stops === branch ? places[0] : places.at(-1);
+      const near = everyMeter(R.a).reduce((best, m) => (off(m.p, p) < off(best.p, p) ? m : best));
+      assert.ok(off(near.p, p) < 2, `${name}: ${off(near.p, p)} m beside the main line`);
+      const same = Math.sign(way.x * near.way.x + way.y * near.way.y);
+      assert.ok(Math.abs(slot - same * near.slot) < 0.1, `${name}: ${slot} and ${same * near.slot}`);
+    }
+});
+
 test("a branch is in the lane of the main line for as long as it is on top of it", () => {
   // Small towns in which the two come to the fork from different streets, or with lanes that change just before it.
   const towns = [
