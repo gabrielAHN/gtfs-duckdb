@@ -3271,7 +3271,7 @@ private:
 	}
 
 	static bool IsFold(const std::vector<Spot> &line, size_t i) {
-		constexpr double BACK = -0.766;
+		constexpr double BACK = -0.7;
 		return i > 0 && i + 1 < line.size() && StraightAt(&line[i - 1].p, line[i].p, &line[i + 1].p) < BACK;
 	}
 
@@ -3947,8 +3947,10 @@ private:
 			return;
 		}
 		// The path can go on along another line, and turn back for that. The shape itself has only what the bus does.
+		// Its points are read as those of the line: without the wrong ones, and on its side of the 180th meridian.
 		Path own_shape;
-		for (const auto &point : shape) {
+		double near = branch.empty() ? INF : branch.front().lon;
+		for (const auto &point : Usable(shape, near)) {
 			LaneVertex vertex;
 			vertex.lon = point.lon;
 			vertex.lat = point.lat;

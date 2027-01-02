@@ -108,6 +108,9 @@ const linesOf = (routes) => {
 };
 const off = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const off2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/** A way with a point at least every `step` meters. */
+const every = (stops, step) =>
+  stops.slice(1).flatMap((to, i) => line(stops[i], to, Math.ceil(off2(stops[i], to) / step)).slice(i ? 1 : 0));
 /** Places along a line, a meter apart, with the way it goes there and its lane. */
 const everyMeter = (rows) =>
   rows.slice(1).flatMap((to, i) => {
@@ -301,9 +304,11 @@ test("a branch goes round a loop as often as its shape, and straight over to the
     ["a loop that the main line ends with", [[0, 0], [0, 40], [40, 40], [40, 0], [0, 0]], [[700, 0], [0, 0], [0, 40], [40, 40]]],
     ["a loop that is open at a corner", [[40, 40], [50, 0], [0, 0], [0, 40], [50, 50]], [[700, 0], [40, 0], [40, 40], [0, 50]]],
     ["a start at the end of the main line", [[0, -240], [280, 210]], [[280, 200], [240, 200], [40, 300], [-20, -40]]],
+    ["a start beside a corner of the main line", [[600, 0], [0, 0], [40, 300]], [[20, -35], [420, -325]]],
   ];
-  const every = (stops, step) =>
-    stops.slice(1).flatMap((to, i) => line(stops[i], to, Math.ceil(off2(stops[i], to) / step)).slice(i ? 1 : 0));
+  // Where the lines are, with lanes of 4 m.
+  const drawn = (rows) =>
+    everyMeter(rows).map(({ p, way, slot }) => ({ x: p.x - way.y * slot * 4, y: p.y + way.x * slot * 4 }));
   for (const [name, main, branch] of towns)
     for (const stops of [branch, branch.toReversed()]) {
       // The main line has the most points.
@@ -318,10 +323,34 @@ test("a branch goes round a loop as often as its shape, and straight over to the
         const [a, b] = [places[i - 1].way, places[i].way];
         assert.ok(a.x * b.x + a.y * b.y > -0.7, `${name}: turns back`);
       }
-      const drawn = [...everyMeter(R.a), ...places];
+      const both = [...everyMeter(R.a), ...places];
       for (const [x, y] of every(stops, 5))
-        assert.ok(drawn.some(({ p }) => off(p, { x, y }) < 16), `${name}: no line at ${x},${y}`);
+        assert.ok(both.some(({ p }) => off(p, { x, y }) < 16), `${name}: no line at ${x},${y}`);
+      // One of its ends is in the lane of the main line.
+      const [mainLine, branchLine] = [drawn(R.a), drawn(R.b)];
+      const away = Math.min(...[0, -1].flatMap((i) => mainLine.map((p) => off(p, branchLine.at(i)))));
+      assert.ok(away < 2, `${name}: ${away} m from the main line`);
     }
+});
+
+test("a wrong point in the shape of a branch, or the 180th meridian in it, does not make it turn back", () => {
+  const main = every([[0, -240], [280, 210]], 2);
+  const branch = every([[280, 200], [240, 200], [40, 300], [-20, -40]], 40);
+  const around = 360 * 111320;
+  const wrong = [0, 95 * 111320];
+  // The meridian is 130 m east of where the main line starts. Feeds have -179.99 there, not 180.01.
+  const shifted = (points) => points.map(([x, y]) => [x - 130 + (x > 130 ? -around / 2 : around / 2), y]);
+  const placesOf = (shapes, west = 0) =>
+    linesOf({ R: shapes }).R.b.map(({ x, y }) => ({ x: x + west - around * Math.round((x + west) / around), y }));
+  const expected = placesOf({ a: main, b: branch });
+  for (const [name, places] of [
+    ["a wrong first point", placesOf({ a: main, b: [wrong, ...branch] })],
+    ["a wrong point", placesOf({ a: main, b: [...branch.slice(0, 5), wrong, ...branch.slice(5)] })],
+    ["the 180th meridian", placesOf({ a: shifted(main), b: shifted(branch) }, 130 - around / 2)],
+  ]) {
+    assert.equal(places.length, expected.length, name);
+    places.forEach((p, i) => assert.ok(off(p, expected[i]) < 0.1, `${name}: ${JSON.stringify([p, expected[i]])}`));
+  }
 });
 
 test("a branch is in the lane of the main line for as long as it is on top of it", () => {
