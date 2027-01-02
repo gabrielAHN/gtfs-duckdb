@@ -6,8 +6,8 @@ extensions/gtfs/docs/function_descriptions.csv, joined on the function name, and
 lacks. This file pins that CSV: one row per registered function, no empty cell, one example that runs.
 
 Always run: the CSV is well formed, and its names equal the functions `LoadInternal` (src/gtfs_extension.cpp) registers,
-derived from the sources: the C++ pragma and table function registrations and the CREATE MACRO statements of the SQL
-sections its loop loads.
+derived from the sources: the C++ pragma, table and scalar function registrations and the CREATE MACRO statements of the
+SQL sections its loop loads.
 
 With GTFS_EXTENSION and DUCKDB_BIN (as CI sets them): the functions that `LOAD` adds to duckdb_functions() equal the CSV's
 names, the generator's join leaves no NULL, and every example runs without error on a small test feed
@@ -54,27 +54,27 @@ def read_rows():
 
 def unrecognised_registrations(body):
     """The loader.RegisterFunction calls whose function name this test cannot derive; they must not be skipped silently."""
-    table_sets = set(re.findall(r"TableFunctionSet\s+(\w+)\s*\(", body))
+    variables = set(re.findall(r"(?:TableFunctionSet|ScalarFunction)\s+(\w+)\s*\(", body))
     macro_infos = set(re.findall(r"auto\s*&\s*(\w+)\s*=[^;]*Cast<CreateMacroInfo>", body))
     unknown = []
     for call in re.split(r"\bRegisterFunction\s*\(", body)[1:]:
         call = " ".join(call.split())
-        if re.match(r'PragmaFunction::Pragma(?:Statement|Call)\(\s*"\w+"', call):
+        if re.match(r'(?:PragmaFunction::Pragma(?:Statement|Call)|ScalarFunction)\(\s*"\w+"', call):
             continue
-        if re.match(r"(\w+)\)", call) and re.match(r"(\w+)\)", call).group(1) in table_sets | macro_infos:
+        if re.match(r"(\w+)\)", call) and re.match(r"(\w+)\)", call).group(1) in variables | macro_infos:
             continue
         unknown.append(call[:100])
     return unknown
 
 
 def registered_from_sources():
-    """The function names LoadInternal registers: pragmas, the table function and the macros of its SQL sections."""
+    """The function names LoadInternal registers: pragmas, the table and scalar functions, and the macros of its SQL."""
     source = (ROOT / "src" / "gtfs_extension.cpp").read_text()
     body = source[source.index("static void LoadInternal") : source.index("void GtfsExtension::Load")]
     unknown = unrecognised_registrations(body)
     assert not unknown, f"RegisterFunction calls this test cannot derive names from, add support for them: {unknown}"
-    names = set(re.findall(r'PragmaFunction::Pragma(?:Statement|Call)\(\s*"(\w+)"', body))
-    names |= set(re.findall(r'TableFunctionSet\s+\w+\(\s*"(\w+)"\s*\)', body))
+    names = set(re.findall(r'(?:PragmaFunction::Pragma(?:Statement|Call)|ScalarFunction)\(\s*"(\w+)"', body))
+    names |= set(re.findall(r'(?:TableFunctionSet|ScalarFunction)\s+\w+\(\s*"(\w+)"\s*[,)]', body))
     loop = re.search(r"for \(auto sql : \{(.*?)\}\)", body, re.S)
     assert loop, "LoadInternal's macro loop not found"
     sections = [

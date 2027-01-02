@@ -2,9 +2,19 @@
 
 #include "gtfs_extension.hpp"
 #include "gtfs_sql.hpp"
+#include "route_lanes.hpp"
 #include "duckdb/function/function_set.hpp"
 #include "duckdb/function/pragma_function.hpp"
+#include "duckdb/function/scalar_function.hpp"
 #include "duckdb/function/table_function.hpp"
+// DuckDB 2.0 moved these out of vector.hpp.
+#if defined(__has_include)
+#if __has_include("duckdb/common/vector/list_vector.hpp")
+#include "duckdb/common/vector/flat_vector.hpp"
+#include "duckdb/common/vector/list_vector.hpp"
+#include "duckdb/common/vector/struct_vector.hpp"
+#endif
+#endif
 #include "duckdb/parser/parser.hpp"
 #include "duckdb/parser/statement/create_statement.hpp"
 #include "duckdb/parser/parsed_data/create_macro_info.hpp"
@@ -432,6 +442,212 @@ static void ValidateSqlScan(ClientContext &, TableFunctionInput &input, DataChun
 	}
 }
 
+// DuckDB 2.0 renamed the functions that read and write nested vectors, and each vector knows its own size there. As
+// above, each helper picks what the DuckDB being compiled against provides.
+template <class VECTOR>
+static auto ReadNested(VECTOR &vector, idx_t, RecursiveUnifiedVectorFormat &format, int)
+    -> decltype(VECTOR::RecursiveToUnifiedFormat(vector, format)) {
+	VECTOR::RecursiveToUnifiedFormat(vector, format);
+}
+
+template <class VECTOR>
+static void ReadNested(VECTOR &vector, idx_t count, RecursiveUnifiedVectorFormat &format, ...) {
+	VECTOR::RecursiveToUnifiedFormat(vector, count, format);
+}
+
+template <class LIST>
+static auto ListChild(Vector &vector, int) -> decltype(LIST::GetChildMutable(vector)) {
+	return LIST::GetChildMutable(vector);
+}
+
+template <class LIST>
+static Vector &ListChild(Vector &vector, ...) {
+	return LIST::GetEntry(vector);
+}
+
+template <class T, class FLAT>
+static auto WritableData(Vector &vector, int) -> decltype(FLAT::template GetDataMutable<T>(vector)) {
+	return FLAT::template GetDataMutable<T>(vector);
+}
+
+template <class T, class FLAT>
+static T *WritableData(Vector &vector, ...) {
+	return FLAT::template GetData<T>(vector);
+}
+
+template <class FIELD>
+static auto StructField(FIELD &field, int) -> decltype(*field) {
+	return *field;
+}
+
+template <class FIELD>
+static FIELD &StructField(FIELD &field, ...) {
+	return field;
+}
+
+// DuckDB has to know that a function can fail: 2.0 takes an error of any other function for a bug of its own and closes
+// the database.
+template <class FUNCTION>
+static auto MarkFallible(FUNCTION &function, int) -> decltype(function.SetFallible()) {
+	function.SetFallible();
+}
+
+template <class FUNCTION>
+static void MarkFallible(FUNCTION &function, ...) {
+	FUNCTION::SetReturnsError(function);
+}
+
+template <class T>
+static bool ReadField(const RecursiveUnifiedVectorFormat &rows, idx_t field, idx_t row, T &value) {
+	auto &format = rows.children[field].unified;
+	auto index = format.sel->get_index(row);
+	if (!format.validity.RowIsValid(index)) {
+		return false;
+	}
+	value = UnifiedVectorFormat::GetData<T>(format)[index];
+	return true;
+}
+
+// gtfs_lay_out_lanes(points, reach_meters, simplify_meters): the points of all routes that are drawn together, those of
+// one shape of a route one after the other in its order. The first shape of a route is the main one.
+static vector<LogicalType> LaneArguments() {
+	child_list_t<LogicalType> point;
+	point.emplace_back("route", LogicalType::INTEGER);
+	point.emplace_back("shape", LogicalType::INTEGER);
+	point.emplace_back("lon", LogicalType::DOUBLE);
+	point.emplace_back("lat", LogicalType::DOUBLE);
+	return {LogicalType::LIST(LogicalType::STRUCT(std::move(point))), LogicalType::DOUBLE, LogicalType::DOUBLE};
+}
+
+// The vertices of the drawn lines, see gtfs::LaneVertex.
+static LogicalType LanesType() {
+	child_list_t<LogicalType> vertex;
+	vertex.emplace_back("route", LogicalType::INTEGER);
+	vertex.emplace_back("shape", LogicalType::INTEGER);
+	vertex.emplace_back("part", LogicalType::INTEGER);
+	vertex.emplace_back("vertex", LogicalType::INTEGER);
+	vertex.emplace_back("lon", LogicalType::DOUBLE);
+	vertex.emplace_back("lat", LogicalType::DOUBLE);
+	vertex.emplace_back("slot", LogicalType::DOUBLE);
+	vertex.emplace_back("bundle", LogicalType::DOUBLE);
+	vertex.emplace_back("turn_radius", LogicalType::DOUBLE);
+	vertex.emplace_back("band_index", LogicalType::INTEGER);
+	vertex.emplace_back("band_count", LogicalType::INTEGER);
+	return LogicalType::LIST(LogicalType::STRUCT(std::move(vertex)));
+}
+
+static void LayOutLanesFunction(DataChunk &args, ExpressionState &, Vector &result) {
+	const auto count = args.size();
+	RecursiveUnifiedVectorFormat lists;
+	RecursiveUnifiedVectorFormat reach;
+	RecursiveUnifiedVectorFormat simplify;
+	ReadNested(args.data[0], count, lists, 0);
+	ReadNested(args.data[1], count, reach, 0);
+	ReadNested(args.data[2], count, simplify, 0);
+	result.SetVectorType(VectorType::FLAT_VECTOR);
+	idx_t total = 0;
+	for (idx_t row = 0; row < count; row++) {
+		const auto list_index = lists.unified.sel->get_index(row);
+		const auto reach_index = reach.unified.sel->get_index(row);
+		const auto simplify_index = simplify.unified.sel->get_index(row);
+		if (!lists.unified.validity.RowIsValid(list_index) || !reach.unified.validity.RowIsValid(reach_index) ||
+		    !simplify.unified.validity.RowIsValid(simplify_index)) {
+			auto &entry = WritableData<list_entry_t, FlatVector>(result, 0)[row];
+			entry.offset = total;
+			entry.length = 0;
+			FlatVector::SetNull(result, row, true);
+			continue;
+		}
+		gtfs::LaneOptions options;
+		options.reach_meters = UnifiedVectorFormat::GetData<double>(reach.unified)[reach_index];
+		options.simplify_meters = UnifiedVectorFormat::GetData<double>(simplify.unified)[simplify_index];
+		if (!(options.reach_meters > 0 && options.reach_meters <= 1000) ||
+		    !(options.simplify_meters >= 0 && options.simplify_meters <= 1000)) {
+			throw InvalidInputException(
+			    "gtfs_lay_out_lanes: reach_meters must be above 0, simplify_meters 0 or more, and "
+			    "both at most 1000");
+		}
+		const auto list = UnifiedVectorFormat::GetData<list_entry_t>(lists.unified)[list_index];
+		vector<int32_t> ids;
+		vector<vector<int32_t>> shape_ids;
+		std::unordered_map<int32_t, idx_t> places;
+		vector<std::unordered_map<int32_t, idx_t>> shape_places;
+		std::vector<std::vector<std::vector<gtfs::LanePoint>>> routes;
+		for (idx_t i = list.offset; i < list.offset + list.length; i++) {
+			auto &points = lists.children[0];
+			int32_t id;
+			int32_t shape_id;
+			gtfs::LanePoint point;
+			if (!points.unified.validity.RowIsValid(points.unified.sel->get_index(i)) || !ReadField(points, 0, i, id) ||
+			    !ReadField(points, 1, i, shape_id) || !ReadField(points, 2, i, point.lon) ||
+			    !ReadField(points, 3, i, point.lat)) {
+				continue;
+			}
+			const auto place = places.emplace(id, ids.size());
+			const auto r = place.first->second;
+			if (place.second) {
+				ids.push_back(id);
+				shape_ids.emplace_back();
+				shape_places.emplace_back();
+				routes.emplace_back();
+			}
+			const auto shape = shape_places[r].emplace(shape_id, shape_ids[r].size());
+			if (shape.second) {
+				shape_ids[r].push_back(shape_id);
+				routes[r].emplace_back();
+			}
+			routes[r][shape.first->second].push_back(point);
+		}
+		const auto lanes = gtfs::LayOutLanes(routes, options);
+		idx_t vertices = 0;
+		for (auto &lines : lanes) {
+			for (auto &line : lines) {
+				vertices += line.vertices.size();
+			}
+		}
+		ListVector::Reserve(result, total + vertices);
+		ListVector::SetListSize(result, total + vertices);
+		auto &fields = StructVector::GetEntries(ListChild<ListVector>(result, 0));
+		auto route = WritableData<int32_t, FlatVector>(StructField(fields[0], 0), 0) + total;
+		auto shape = WritableData<int32_t, FlatVector>(StructField(fields[1], 0), 0) + total;
+		auto part = WritableData<int32_t, FlatVector>(StructField(fields[2], 0), 0) + total;
+		auto number = WritableData<int32_t, FlatVector>(StructField(fields[3], 0), 0) + total;
+		auto lon = WritableData<double, FlatVector>(StructField(fields[4], 0), 0) + total;
+		auto lat = WritableData<double, FlatVector>(StructField(fields[5], 0), 0) + total;
+		auto slot = WritableData<double, FlatVector>(StructField(fields[6], 0), 0) + total;
+		auto bundle = WritableData<double, FlatVector>(StructField(fields[7], 0), 0) + total;
+		auto turn_radius = WritableData<double, FlatVector>(StructField(fields[8], 0), 0) + total;
+		auto band_index = WritableData<int32_t, FlatVector>(StructField(fields[9], 0), 0) + total;
+		auto band_count = WritableData<int32_t, FlatVector>(StructField(fields[10], 0), 0) + total;
+		idx_t next = 0;
+		for (idx_t r = 0; r < lanes.size(); r++) {
+			vector<int32_t> parts(shape_ids[r].size(), 0);
+			for (const auto &line : lanes[r]) {
+				const auto line_part = ++parts[line.shape];
+				for (idx_t v = 0; v < line.vertices.size(); v++, next++) {
+					const auto &vertex = line.vertices[v];
+					route[next] = ids[r];
+					shape[next] = shape_ids[r][line.shape];
+					part[next] = line_part;
+					number[next] = NumericCast<int32_t>(v);
+					lon[next] = vertex.lon;
+					lat[next] = vertex.lat;
+					slot[next] = vertex.slot;
+					bundle[next] = vertex.bundle;
+					turn_radius[next] = vertex.turn_radius;
+					band_index[next] = vertex.band_index;
+					band_count[next] = vertex.band_count;
+				}
+			}
+		}
+		// Not before the list has its size: that can move the entries.
+		auto &entry = WritableData<list_entry_t, FlatVector>(result, 0)[row];
+		entry.offset = total;
+		entry.length = vertices;
+		total += vertices;
+	}
+}
+
 static void LoadInternal(ExtensionLoader &loader) {
 	loader.RegisterFunction(PragmaFunction::PragmaStatement("gtfs_prepare_route_cache", prepare_route_cache));
 	loader.RegisterFunction(PragmaFunction::PragmaStatement("gtfs_reset_route_cache", reset_route_cache));
@@ -467,6 +683,9 @@ static void LoadInternal(ExtensionLoader &loader) {
 	validate_sql.AddFunction(TableFunction("gtfs_validate_sql", {LogicalType::VARCHAR, LogicalType::VARCHAR},
 	                                       ValidateSqlScan, ValidateSqlBind, ValidateSqlInit));
 	loader.RegisterFunction(validate_sql);
+	ScalarFunction lay_out_lanes("gtfs_lay_out_lanes", LaneArguments(), LanesType(), LayOutLanesFunction);
+	MarkFallible(lay_out_lanes, 0);
+	loader.RegisterFunction(lay_out_lanes);
 	for (auto sql : {GTFS_LOAD_SQL, GTFS_INIT_SQL, GTFS_REROUTE_SQL, GTFS_SONIFY_SQL, GTFS_VALIDATE_COMMON_SQL,
 	                 GTFS_VALIDATE_REGISTRY_SQL, GTFS_VALIDATE_CORE_SQL, GTFS_VALIDATE_RULES_STOPS_SQL,
 	                 GTFS_VALIDATE_RULES_STOP_TIMES_SQL, GTFS_VALIDATE_RULES_ROUTES_CALENDAR_SQL,

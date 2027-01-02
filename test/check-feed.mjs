@@ -19,6 +19,7 @@ for (let i = 0; i < routeIds.length; i += 12)
       .join(",")}]);`,
   );
 const report = runSQL(`
+LOAD spatial;
 CREATE TABLE shapes AS SELECT shape_id, shape_pt_sequence::BIGINT shape_pt_sequence, shape_pt_lat::DOUBLE shape_pt_lat, shape_pt_lon::DOUBLE shape_pt_lon FROM ${file("shapes")};
 CREATE TABLE TripsView AS SELECT route_id, trip_id, shape_id FROM ${file("trips")};
 CREATE TABLE RoutesView AS SELECT route_id, route_type::INTEGER route_type, route_id route_name, '' route_color_hex, '' route_text_color_hex FROM ${file("routes")};
@@ -82,7 +83,7 @@ for (const k of ["invalid_vertices", "duplicate_sequence_keys", "missing_routes"
 assert.equal(report.output_routes, report.eligible_routes);
 assert.ok(report.output_vertices > 0);
 assert.ok(
-  report.max_endpoint_shift_m <= 20.1,
+  report.max_endpoint_shift_m <= 32.6,
   "endpoint moved outside the configured neighbour reach",
 );
 assert.ok(

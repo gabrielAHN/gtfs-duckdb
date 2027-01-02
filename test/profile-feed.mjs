@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { resolve } from "node:path";
-import { corridorSQL, quote } from "./corridor-fixture.mjs";
+import { corridorSQL, loadExtension, quote } from "./corridor-fixture.mjs";
 import {
   externalTimerForPlatform,
   parsePeakRssMB,
@@ -21,7 +21,7 @@ function run(body) {
   const t0 = performance.now();
   const invocation = profileInvocation(timer);
   const r = spawnSync(invocation.command, invocation.args, {
-    input: `SET home_directory=${quote(homedir())}; LOAD spatial; SET memory_limit='${memoryMB}MB'; SET temp_directory=''; SET threads=${threads}; SET preserve_insertion_order=false;\n${body}`,
+    input: `SET home_directory=${quote(homedir())}; ${loadExtension()} SET memory_limit='${memoryMB}MB'; SET temp_directory=''; SET threads=${threads}; SET preserve_insertion_order=false;\n${body}`,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
     env: { ...process.env, HOME: homedir() },

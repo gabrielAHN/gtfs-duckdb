@@ -250,40 +250,67 @@ Returns: `stop_sequence`, `stop_id`, `arrival_time`, `departure_time`
 
 ## Route Line Macros
 
-Render overlapping route lines as clean parallel bands from the GTFS `shapes`
-alone (no OSM). Routes sharing a stretch of track are detected as a shared
-corridor, converged onto one centreline, and each assigned a lateral lane. These
-macros need the spatial extension (`LOAD spatial`) and write to tables, so run
-them with `gtfs-viz route-bands` or a writable DuckDB session — the read-only
-`gtfs-viz query` cannot execute them.
+Draw routes that share a street or a track side by side, from the GTFS `shapes`
+alone (no OSM). Routes that run close together share one line, both directions of
+a wide avenue included, and each gets a lane beside the others. Lanes are ordered
+by where the routes turn off, so lines cross only where they have to. These macros
+write to tables, so run them with `gtfs-tools route-bands` or in a writable DuckDB
+session.
 
-The two-phase pipeline stages into `RouteShapeLanesTable` (lane assignment) and
-finishes into `RouteShapeBandsTable` (faired geometry the dashboard reads).
+A route has a line along its main shape, which is the one with the most points.
+Where another of its shapes is more than 50 m from the lines the route has so far,
+for 300 m or more, it has another line there, for a branch or for the street of the
+other direction. That line starts a few hundred meters before the place where it
+leaves the others, on top of them and in the same lane, so that there is no gap. A
+shape that itself starts or ends within 50 m of one of them goes on along it for
+that, or back along it if it ends there, as long as that does not turn back over the
+way it came. Where both leave one terminal along the same street, up to 50 m of that
+street are only in the other line. Near its ends the line does not go back and forth,
+or round a loop again, where the shape does not, but for a few places. Just before the two part, they can be
+in different lanes for a short stretch, as each changes to the lane it goes on in. The
+shapes with the most trips come first.
+
+The two-phase pipeline stages into `RouteShapeLanesTable` (the lines and their
+lanes) and finishes into `RouteShapeBandsTable` (the same with the name and colors
+of each route, which the dashboard reads). `PRAGMA gtfs_prepare_route_cache`
+creates both tables.
 
 ### prepare_route_shape_lanes_rail() / prepare_route_shape_lanes_bus() / prepare_route_shape_lanes_other()
 
-Phase one: assign each route a lane within every corridor it shares with other
-routes of the same mode group. Insert the results into `RouteShapeLanesTable`.
+Phase one: lay out the lines of all routes of one mode group. Insert the results
+into `RouteShapeLanesTable`. `prepare_route_shape_lanes(ids)` does the same for a
+list of route ids, or of trip ids with `p_kind := 'trip'`. Routes laid out in one
+call get lanes beside each other; those of separate calls do not know of each other.
 
 ```sql
-LOAD spatial;
 INSERT INTO RouteShapeLanesTable SELECT * FROM prepare_route_shape_lanes_rail();
 INSERT INTO RouteShapeLanesTable SELECT * FROM prepare_route_shape_lanes_bus();
 INSERT INTO RouteShapeLanesTable SELECT * FROM prepare_route_shape_lanes_other();
 ```
 
-Returns: `RouteShapeLanesTable` columns (`route_id`, `shape_id`,
-`shape_pt_sequence`, `lat`, `lon`, lane bookkeeping).
+Returns the vertices of each line in order:
+
+| Column | Meaning |
+| --- | --- |
+| `route_id`, `shape_id`, `shape_pt_sequence` | The route (or trip), the shape the line is drawn from and the number of the vertex. If a shape has more than one line, the others have `#2`, `#3` and so on after its id. |
+| `lat`, `lon` | A point on the line the routes share, in the middle of the street. |
+| `band_index`, `band_count` | The number of the lane, from 0 on the right of the route, and how many routes run here. |
+| `slot_s` | Lanes from the middle of the street, above 0 on the left of the route. It changes gradually where routes join or leave. |
+| `bundle` | How many lanes the routes here take up around the middle of the street, changing gradually along it: as many as there are routes, or more where the lanes are to one side of the middle. |
+| `turn_radius` | How many meters a lane can be from the middle before its line folds over itself in a bend. |
+
+Two vertices of a route at the same place are a corner: the lane before it and the
+lane after it.
 
 ### finish_route_shape_bands(route_ids)
 
-Phase two: fair the lane geometry for a set of routes and produce band rows.
+Phase two: the lines of a set of routes with their names and colors.
 
 ```sql
 SELECT * FROM finish_route_shape_bands(['R1', 'R2']);
 ```
 
-Returns: `RouteShapeBandsTable` columns.
+Returns: `RouteShapeBandsTable` columns. `slot` is `slot_s`.
 
 ### refresh_route_shape_bands()
 
@@ -294,6 +321,47 @@ INSERT INTO RouteShapeBandsTable SELECT * FROM refresh_route_shape_bands();
 ```
 
 Returns: `RouteShapeBandsTable` columns.
+
+### gtfs_lay_out_lanes(points, reach_meters, simplify_meters)
+
+The function behind `prepare_route_shape_lanes`, for points that are not in a GTFS
+dataset. `points` is a list of
+`{'route': INTEGER, 'shape': INTEGER, 'lon': DOUBLE, 'lat': DOUBLE}` with the points
+of each shape in order. The first shape of a route is its main one.
+`reach_meters` is how far apart two lines can be and still be one street
+(26 above), and `simplify_meters` how much detail to leave out. `reach_meters`
+must be above 0, `simplify_meters` 0 or more, and both at most 1000.
+
+```sql
+SELECT unnest(
+  gtfs_lay_out_lanes(
+    [{'route': 1, 'shape': 1, 'lon': 0.0, 'lat': 0.0},
+     {'route': 1, 'shape': 1, 'lon': 0.0, 'lat': 0.01}],
+    26.0, 4.0),
+  recursive := true);
+```
+
+Returns a list of `route`, `shape`, `part`, `vertex`, `lon`, `lat`, `slot`,
+`bundle`, `turn_radius`, `band_index` and `band_count`. `part` is 1 for the first
+line of a shape, 2 for its second one, and `vertex` starts at 0 for each line. A
+route has no rows if all of its points are at one place. These points are left out:
+
+- those without a longitude or latitude, or with a longitude beyond 360 degrees
+- those at 85 degrees north or south and beyond, which are not on a web map
+- those within 1 km of 0, 0, if the line has points elsewhere that are more than
+  50 km from its other points
+- a single one more than 500 km off a line that goes on where it was
+
+A route longer than 5,000 km gets no lanes and is drawn along its own points. If
+all routes together are longer than 40,000 km, so are the longest ones. The same goes
+for the lines of branches, which are added up by themselves. Other shapes of these
+routes are left out once they add up to 400,000 km. Stretches of more than
+50 km without a point, such as a ferry's, do not count.
+
+Lanes are ordered by where the routes turn off, unless there are too many: the
+squares of the number of routes on each stretch of street may add up to 4 million
+(324,000 for all buses of Paris). Beyond that, the busiest stretches have their
+lanes in the order of the list, from one side of the street to the other.
 
 ### get_station_line_bands(route_ids, p_kind := 'route', spacing_meters := 30.0)
 

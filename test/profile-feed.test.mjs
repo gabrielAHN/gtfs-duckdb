@@ -6,7 +6,7 @@ import {
   profileInvocation,
 } from "./profile-timing.mjs";
 
-const duckdbArgs = ["-bail", "-json", ":memory:"];
+const duckdbArgs = ["-unsigned", "-bail", "-json", ":memory:"];
 
 test("Darwin profiling uses BSD time and converts byte RSS", () => {
   const timer = externalTimerForPlatform("darwin", true);
