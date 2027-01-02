@@ -3463,8 +3463,8 @@ private:
 		return 15;
 	}
 
-	//! Whether a line that goes from a to b by these places, and not by what is between them, still has all of the
-	//! path.
+	//! Whether a line that goes from a to b by these places, and not by what is between them, still has the path, but
+	//! for 5 m at most.
 	static bool KeepsPath(const Around &around, size_t a, size_t b, const Path &way) {
 		constexpr size_t MOST = 1;
 		const auto &line = around.line;
@@ -3535,7 +3535,7 @@ private:
 	}
 
 	//! Ends a branch where it turns back, if it can go on from there to another line of the route along its own shape
-	//! and that leaves out no street. False, and nothing changes, if it can not.
+	//! and that leaves out at most 5 m of street. False, and nothing changes, if it can not.
 	bool EndAt(std::vector<LaneVertex> &branch, const Around &around, bool first,
 	           const std::vector<LaneLine> &lines) const {
 		constexpr double BACK = -0.35;
@@ -3591,7 +3591,8 @@ private:
 	}
 
 	//! Lets a branch go on along its own shape up to another line of the route, and into the lane of that line if both
-	//! go the same way there. `turned` is -1 if the branch is given the other way round. False if it gets to none.
+	//! go the same way there or opposite ways. `turned` is -1 if the branch is given the other way round. False if it
+	//! gets to none.
 	bool GoToLine(std::vector<LaneVertex> &branch, double turned, const std::vector<Vec> &shape,
 	              const std::vector<LaneLine> &lines) const {
 		constexpr double PARALLEL = 0.7;
@@ -3795,8 +3796,8 @@ private:
 		              part.end());
 	}
 
-	//! Lanes are to the left of the way of a line. If its first or last leg goes another way than it did, the line
-	//! still ends where it did.
+	//! Lanes are to the left of the way of a line. If its first or last leg goes the opposite way now, the line still
+	//! ends where it did. If that leg turned less, the end is nearer to the middle of the street.
 	void KeepEnds(std::vector<LaneVertex> &branch, const std::vector<Spot> &line) const {
 		const std::vector<Spot> now = SpotsOf(branch);
 		if (now.size() < 2) {
