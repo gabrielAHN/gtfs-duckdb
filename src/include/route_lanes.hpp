@@ -17,7 +17,8 @@ struct LaneVertex {
 	double lat;
 	//! Lanes from the middle of the street, above zero to the left of the route's direction.
 	double slot;
-	//! How many routes the street has here, changing gradually along it. The same for all routes on the street.
+	//! How many lanes the routes here take up around the middle of the street, changing gradually along it. More than
+	//! there are routes where the lanes are to one side. The same for all routes on the street.
 	double bundle;
 	//! Meters a lane can be from the middle before its line folds over itself.
 	double turn_radius;

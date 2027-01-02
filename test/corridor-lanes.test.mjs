@@ -294,6 +294,36 @@ test("a branch that no longer turns back at its end is still drawn from the main
   }
 });
 
+test("a branch goes round a loop as often as its shape, and straight over to the main line", () => {
+  // What the bus does is all there is to draw: no second lap on the way into the lane of the main line, and no way
+  // over to another street and back.
+  const towns = [
+    ["a loop that the main line ends with", [[0, 0], [0, 40], [40, 40], [40, 0], [0, 0]], [[700, 0], [0, 0], [0, 40], [40, 40]]],
+    ["a loop that is open at a corner", [[40, 40], [50, 0], [0, 0], [0, 40], [50, 50]], [[700, 0], [40, 0], [40, 40], [0, 50]]],
+    ["a start at the end of the main line", [[0, -240], [280, 210]], [[280, 200], [240, 200], [40, 300], [-20, -40]]],
+  ];
+  const every = (stops, step) =>
+    stops.slice(1).flatMap((to, i) => line(stops[i], to, Math.ceil(off2(stops[i], to) / step)).slice(i ? 1 : 0));
+  for (const [name, main, branch] of towns)
+    for (const stops of [branch, branch.toReversed()]) {
+      // The main line has the most points.
+      const { R } = linesOf({ R: { a: every(main, 2), b: every(stops, 40) } });
+      assert.deepEqual(Object.keys(R), ["a", "b"], name);
+      const places = everyMeter(R.b);
+      const twice = places.filter(({ p, way }, i) =>
+        places.slice(i + 30, i + 300).some((q) => off(p, q.p) < 3 && way.x * q.way.x + way.y * q.way.y > 0.7),
+      );
+      assert.ok(twice.length < 5, `${name}: ${twice.length} m twice`);
+      for (let i = 1; i < places.length; i++) {
+        const [a, b] = [places[i - 1].way, places[i].way];
+        assert.ok(a.x * b.x + a.y * b.y > -0.7, `${name}: turns back`);
+      }
+      const drawn = [...everyMeter(R.a), ...places];
+      for (const [x, y] of every(stops, 5))
+        assert.ok(drawn.some(({ p }) => off(p, { x, y }) < 16), `${name}: no line at ${x},${y}`);
+    }
+});
+
 test("a branch is in the lane of the main line for as long as it is on top of it", () => {
   // Small towns in which the two come to the fork from different streets, or with lanes that change just before it.
   const towns = [

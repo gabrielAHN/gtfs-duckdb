@@ -265,8 +265,8 @@ leaves the others, on top of them and in the same lane, so that there is no gap.
 shape that itself starts or ends within 50 m of one of them goes on along it for
 that, or back along it if it ends there, as long as that does not turn back over the
 way it came. Where both leave one terminal along the same street, up to 50 m of that
-street are only in the other line. Near its ends the line does not go back and forth
-where the shape does not, but for a few places. Just before the two part, they can be
+street are only in the other line. Near its ends the line does not go back and forth,
+or round a loop again, where the shape does not, but for a few places. Just before the two part, they can be
 in different lanes for a short stretch, as each changes to the lane it goes on in. The
 shapes with the most trips come first.
 
@@ -296,7 +296,7 @@ Returns the vertices of each line in order:
 | `lat`, `lon` | A point on the line the routes share, in the middle of the street. |
 | `band_index`, `band_count` | The number of the lane, from 0 on the right of the route, and how many routes run here. |
 | `slot_s` | Lanes from the middle of the street, above 0 on the left of the route. It changes gradually where routes join or leave. |
-| `bundle` | How many routes run here, changing gradually along the street. |
+| `bundle` | How many lanes the routes here take up around the middle of the street, changing gradually along it: as many as there are routes, or more where the lanes are to one side of the middle. |
 | `turn_radius` | How many meters a lane can be from the middle before its line folds over itself in a bend. |
 
 Two vertices of a route at the same place are a corner: the lane before it and the
