@@ -3208,8 +3208,9 @@ private:
 		LaneVertex before = line[joint.segment + (joint.way > 0 ? 0 : 1)];
 		Vec from = Mix(PlaceOf(line[joint.segment]), PlaceOf(line[joint.segment + 1]), joint.part);
 		double at = 0;
-		for (size_t i = joint.way > 0 ? joint.segment + 1 : joint.segment; i < line.size() && at < length - CLOSE;
-		     joint.way > 0 ? i++ : i--) {
+		const bool onwards = joint.way > 0;
+		size_t i = onwards ? joint.segment + 1 : joint.segment;
+		for (; i < line.size() && at < length - CLOSE; onwards ? i++ : i--) {
 			const Vec to = PlaceOf(line[i]);
 			const double leg = Distance(from, to);
 			const double whole = Distance(PlaceOf(before), to);
@@ -3229,7 +3230,7 @@ private:
 				}
 			}
 			at += leg;
-			if (at <= length && (at > 0 || i == (joint.way > 0 ? line.size() - 1 : 0))) {
+			if (at <= length && (at > 0 || i == (onwards ? line.size() - 1 : 0))) {
 				// Not only just round a corner: a lane on the inner side of it would end behind that corner.
 				if (!out.empty() && out.back().first >= at) {
 					length = std::max(length, std::min(at + CORNER_CLEARANCE, longest));
