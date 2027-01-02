@@ -333,23 +333,36 @@ test("a branch goes round a loop as often as its shape, and straight over to the
     }
 });
 
-test("a wrong point in the shape of a branch, or the 180th meridian in it, does not make it turn back", () => {
-  const main = every([[0, -240], [280, 210]], 2);
-  const branch = every([[280, 200], [240, 200], [40, 300], [-20, -40]], 40);
+test("a wrong point in the shape of a branch, or the 180th meridian in it, does not change its line", () => {
   const around = 360 * 111320;
-  const wrong = [0, 95 * 111320];
-  // The meridian is 130 m east of where the main line starts. Feeds have -179.99 there, not 180.01.
-  const shifted = (points) => points.map(([x, y]) => [x - 130 + (x > 130 ? -around / 2 : around / 2), y]);
-  const placesOf = (shapes, west = 0) =>
-    linesOf({ R: shapes }).R.b.map(({ x, y }) => ({ x: x + west - around * Math.round((x + west) / around), y }));
-  const expected = placesOf({ a: main, b: branch });
-  for (const [name, places] of [
-    ["a wrong first point", placesOf({ a: main, b: [wrong, ...branch] })],
-    ["a wrong point", placesOf({ a: main, b: [...branch.slice(0, 5), wrong, ...branch.slice(5)] })],
-    ["the 180th meridian", placesOf({ a: shifted(main), b: shifted(branch) }, 130 - around / 2)],
-  ]) {
+  // With the 180th meridian so many meters east of 0. Feeds have -179.99 beyond it, not 180.01.
+  const across = (points, meridian) =>
+    points.map(([x, y]) => [x - meridian + (x > meridian ? -around / 2 : around / 2), y]);
+  const placesOf = (a, b, meridian) =>
+    linesOf({ R: { a, b } }).R.b.map(({ x, y }) => {
+      const east = meridian === undefined ? x : x + meridian - around / 2;
+      return { x: east - around * Math.round(east / around), y };
+    });
+  const check = (name, places, expected) => {
     assert.equal(places.length, expected.length, name);
     places.forEach((p, i) => assert.ok(off(p, expected[i]) < 0.1, `${name}: ${JSON.stringify([p, expected[i]])}`));
+  };
+  {
+    // The line would turn back at the start of the branch.
+    const main = every([[0, -240], [280, 210]], 2);
+    const branch = every([[280, 200], [240, 200], [40, 300], [-20, -40]], 40);
+    const expected = placesOf(main, branch);
+    const wrong = [0, 95 * 111320];
+    check("a wrong first point", placesOf(main, [wrong, ...branch]), expected);
+    check("a wrong point", placesOf(main, [...branch.slice(0, 5), wrong, ...branch.slice(5)]), expected);
+    check("the 180th meridian", placesOf(across(main, 260), across(branch, 260), 260), expected);
+  }
+  {
+    // The bus turns back in a side street, and so does the line.
+    const main = every([[40, 0], [-40, 40]], 2);
+    const branch = every([[40, 0], [200, 0], [200, -160], [200, -80], [160, -80], [200, -80]], 40);
+    const places = placesOf(across(main, 10), [[0, 0], ...across(branch, 10)], 10);
+    check("0, 0 and the 180th meridian", places, placesOf(main, branch));
   }
 });
 

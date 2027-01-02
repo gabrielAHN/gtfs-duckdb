@@ -3949,10 +3949,13 @@ private:
 		// The path can go on along another line, and turn back for that. The shape itself has only what the bus does.
 		// Its points are read as those of the line: without the wrong ones, and on its side of the 180th meridian.
 		Path own_shape;
-		double near = branch.empty() ? INF : branch.front().lon;
-		for (const auto &point : Usable(shape, near)) {
+		double first = INF;
+		const Shape usable = Usable(shape, first);
+		const double turns_off =
+		    branch.empty() || usable.empty() ? 0 : std::round((branch.front().lon - usable.front().lon) / 360);
+		for (const auto &point : usable) {
 			LaneVertex vertex;
-			vertex.lon = point.lon;
+			vertex.lon = point.lon + 360 * turns_off;
 			vertex.lat = point.lat;
 			own_shape.push_back(PathPoint(PlaceOf(vertex), 0));
 		}
